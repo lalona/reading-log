@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#5b1023">
+  <title>Reading Log</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="band">
+    <div class="wrap">
+      <p class="eyebrow">Step 1 of 5</p>
+      <h1>Reading Log</h1>
+      <p class="lead">Your reading journal and habit tracker. If you can read this on your phone, the site is live.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h2>Coming next</h2>
+    <ol class="steps">
+      <li class="done"><b>Repo and GitHub Pages</b><span>Done</span></li>
+      <li><b>Books and session logging</b><span>From page → to page, when, how long, a note</span></li>
+      <li><b>Habit tracking</b><span>Streak, minutes per week, calendar, daily goal</span></li>
+      <li><b>Install on your phone</b><span>Home screen icon, works offline</span></li>
+      <li><b>Backup</b><span>Export and import your data</span></li>
+    </ol>
+  </main>
+
+  <footer class="wrap">
+    <p id="stamp"></p>
+  </footer>
+
+  <script>
+    document.getElementById("stamp").textContent =
+      "Opened " + new Date().toLocaleString();
+  </script>
+</body>
+</html>
