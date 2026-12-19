@@ -3,7 +3,7 @@ import {
   esc, todayISO, nowTime, formatDate, formatTime, formatMinutes,
   unitOf, pos, byReadingOrder, currentPosition, percent, safeLink,
 } from "./format.js";
-import { getActive, startActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
+import { getActive, startActive, updateActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
 
 const app = document.getElementById("app");
 let tick = null;
@@ -114,6 +114,111 @@ function booksByRecent(books, sessions) {
     (last[b.id] || "").localeCompare(last[a.id] || "") || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
+// ---------- Notes taken during a session ----------
+// A note: { id, text, page (number or null), at (timestamp) }
+
+const notesInOrder = (notes) => [...(notes || [])].sort((a, b) => a.at - b.at);
+
+function noteMeta(note, book, startedAt) {
+  const parts = [formatTime(nowTime(new Date(note.at)))];
+  if (startedAt) {
+    const min = Math.max(0, Math.round((note.at - startedAt) / 60000));
+    parts.push(min ? `${min} min in` : "at the start");
+  }
+  return parts.join(" · ");
+}
+
+// When a saved session started, as a timestamp (null if no start time was given).
+function sessionStart(s) {
+  if (!s.startTime) return null;
+  // Exact start for sessions timed in the app, as long as the date and time weren't edited since.
+  if (s.startedAt) {
+    const d = new Date(s.startedAt);
+    if (todayISO(d) === s.date && nowTime(d) === s.startTime) return s.startedAt;
+  }
+  const [y, m, d] = s.date.split("-").map(Number);
+  const [h, mi] = s.startTime.split(":").map(Number);
+  return new Date(y, m - 1, d, h, mi).getTime();
+}
+
+// Read-only list, used in the journal.
+function notesListHTML(notes, book, startedAt) {
+  const list = notesInOrder(notes);
+  if (!list.length) return "";
+  return `<ul class="notes">${list.map((n) => `
+    <li>
+      <div class="nm">${n.page != null ? `<b>${esc(pos(book, n.page))}</b>` : ""}<span>${esc(noteMeta(n, book, startedAt))}</span></div>
+      <p>${esc(n.text)}</p>
+    </li>`).join("")}</ul>`;
+}
+
+// Editable list: renders into `el`, edits go through read() and write(notes).
+// write() returns false if the change couldn't be saved.
+function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
+  let editingId = null;
+  const u = unitOf(book);
+
+  const render = () => {
+    const keep = editingId && el.querySelector("[data-edit-text]") ? {
+      text: el.querySelector("[data-edit-text]").value,
+      page: el.querySelector("[data-edit-page]").value,
+    } : null;
+    const list = notesInOrder(read());
+    el.innerHTML = list.length ? `<ul class="notes">${list.map((n) => editingId === n.id ? `
+      <li class="editing" data-id="${esc(n.id)}">
+        <div class="two">
+          <label class="grow">Note<textarea data-edit-text rows="3">${esc(n.text)}</textarea></label>
+          <label class="page">${u.one[0].toUpperCase() + u.one.slice(1)} <small>optional</small><input data-edit-page type="number" inputmode="numeric" min="0" value="${esc(n.page ?? "")}"></label>
+        </div>
+        <p class="error" data-edit-err role="alert"></p>
+        <div class="na"><button type="button" class="btn primary" data-save>Save note</button><button type="button" class="btn" data-cancel>Cancel</button></div>
+      </li>` : `
+      <li data-id="${esc(n.id)}">
+        <div class="nm">${n.page != null ? `<b>${esc(pos(book, n.page))}</b>` : ""}<span>${esc(noteMeta(n, book, startedAt))}</span></div>
+        <p>${esc(n.text)}</p>
+        <div class="na"><button type="button" class="btn small" data-edit>Edit</button><button type="button" class="btn small danger" data-del>Delete</button></div>
+      </li>`).join("")}</ul>` : "";
+    if (keep) {
+      el.querySelector("[data-edit-text]").value = keep.text;
+      el.querySelector("[data-edit-page]").value = keep.page;
+    }
+    onChange?.(list);
+  };
+
+  el.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    const li = e.target.closest("li[data-id]");
+    if (!btn || !li) return;
+    const id = li.dataset.id;
+    if (btn.hasAttribute("data-edit")) {
+      editingId = id;
+      render();
+      el.querySelector("[data-edit-text]")?.focus();
+    } else if (btn.hasAttribute("data-cancel")) {
+      editingId = null;
+      render();
+    } else if (btn.hasAttribute("data-del")) {
+      if (!confirm("Delete this note?")) return;
+      if (write(read().filter((n) => n.id !== id)) === false) return;
+      if (editingId === id) editingId = null;
+      render();
+    } else if (btn.hasAttribute("data-save")) {
+      const err = li.querySelector("[data-edit-err]");
+      const text = li.querySelector("[data-edit-text]").value.trim();
+      const page = wholeNumber(li.querySelector("[data-edit-page]").value);
+      if (!text) return (err.textContent = "A note can't be empty. Use Delete to remove it.");
+      if (Number.isNaN(page)) return (err.textContent = `The ${u.one} should be a whole number, or left empty.`);
+      if (book.total && page > book.total) return (err.textContent = `This book has ${book.total} ${u.many}.`);
+      if (write(read().map((n) => (n.id === id ? { ...n, text, page } : n))) === false) return;
+      editingId = null;
+      render();
+    }
+  });
+
+  render();
+  return { render };
+}
+
 // ---------- Home ----------
 
 async function home() {
@@ -198,7 +303,7 @@ async function startView(bookIdFromRoute) {
       </main>`;
     startTick();
     document.getElementById("discard").addEventListener("click", () => {
-      if (!confirm("Discard the running session? Nothing from it will be saved.")) return;
+      if (!confirm(discardMessage("Discard the running session?", getActive()))) return;
       clearActive();
       startView(bookIdFromRoute);
     });
@@ -263,6 +368,19 @@ async function startView(bookIdFromRoute) {
 
 // ---------- Session in progress ----------
 
+function discardMessage(question, active) {
+  const n = active?.notes?.length || 0;
+  return n
+    ? `${question} Its ${n === 1 ? "note" : `${n} notes`} will be lost too. Nothing from it will be saved.`
+    : `${question} Nothing from it will be saved.`;
+}
+
+// The page of the latest note that has one, if any.
+const lastNotedPage = (notes) => {
+  const withPage = notesInOrder(notes).filter((n) => n.page != null);
+  return withPage.length ? withPage.at(-1).page : null;
+};
+
 async function loadActive() {
   const active = getActive();
   if (!active) return { active: null, book: null };
@@ -283,6 +401,7 @@ async function readingView() {
   const { active, book } = await loadActive();
   if (!active) return go("#/");
   const started = new Date(active.startedAt);
+  const u = unitOf(book);
 
   app.innerHTML = `${header(book.title, { back: "#/", sub: book.author ? esc(book.author) : "" })}
     <main class="wrap">
@@ -293,14 +412,68 @@ async function readingView() {
       </section>
       <div class="actions stack">
         <a class="btn primary big" href="#/finish">Finish session</a>
+      </div>
+      <p class="hint center">You can close the app. The clock and your notes are kept until you finish.</p>
+
+      <section class="quick">
+        <h2>Notes along the way <span class="count" id="noteCount"></span></h2>
+        <form id="qn" class="quick-form" novalidate>
+          <label class="sr" for="qnText">Note</label>
+          <textarea id="qnText" rows="3" placeholder="A thought, a quote, a question…"></textarea>
+          <div class="quick-row">
+            <label class="page"><span>${u.one[0].toUpperCase() + u.one.slice(1)} <small>optional</small></span>
+              <input id="qnPage" type="number" inputmode="numeric" min="0" ${book.total ? `max="${book.total}"` : ""} placeholder="e.g. ${esc(lastNotedPage(active.notes) ?? active.startPage)}"></label>
+            <button class="btn primary" type="submit">Add note</button>
+          </div>
+          <p class="error" id="qnErr" role="alert"></p>
+        </form>
+        <div id="noteList"></div>
+      </section>
+
+      <div class="actions stack">
         <button type="button" class="btn danger" id="cancel">Cancel session</button>
       </div>
-      <p class="hint center">You can close the app. The clock keeps counting until you finish.</p>
     </main>`;
 
   startTick();
+
+  // Notes are kept on the running session (in localStorage) until it is finished.
+  const read = () => getActive()?.notes || [];
+  const write = (notes) => {
+    if (!updateActive(active.startedAt, (a) => ({ ...a, notes }))) {
+      alert("This session was already finished or canceled.");
+      go("#/");
+      return false;
+    }
+  };
+  const count = document.getElementById("noteCount");
+  const editor = mountNotesEditor(document.getElementById("noteList"), {
+    book, startedAt: active.startedAt, read, write,
+    onChange: (list) => (count.textContent = list.length ? `(${list.length})` : ""),
+  });
+
+  const qn = document.getElementById("qn");
+  const text = document.getElementById("qnText");
+  const page = document.getElementById("qnPage");
+  const qnErr = document.getElementById("qnErr");
+  qn.addEventListener("submit", (e) => {
+    e.preventDefault();
+    qnErr.textContent = "";
+    const t = text.value.trim();
+    const p = wholeNumber(page.value);
+    if (!t) { qnErr.textContent = "Write something first."; return text.focus(); }
+    if (Number.isNaN(p)) return (qnErr.textContent = `The ${u.one} should be a whole number, or left empty.`);
+    if (book.total && p > book.total) return (qnErr.textContent = `This book has ${book.total} ${u.many}.`);
+    if (write([...read(), { id: db.newId(), text: t, page: p, at: Date.now() }]) === false) return;
+    text.value = "";
+    if (p != null) page.placeholder = `e.g. ${p}`;
+    page.value = "";
+    editor.render();
+    text.focus();
+  });
+
   document.getElementById("cancel").addEventListener("click", () => {
-    if (!confirm("Cancel this session? Nothing from it will be saved.")) return;
+    if (!confirm(discardMessage("Cancel this session?", getActive()))) return;
     clearActive();
     flash = "Session canceled. Nothing was saved.";
     go(`#/book/${book.id}`);
@@ -321,10 +494,15 @@ async function finishView() {
           <label>Start ${u.one}<input name="start" type="number" inputmode="numeric" min="0" required value="${esc(active.startPage)}"></label>
           <label>Ending ${u.one}<input name="end" type="number" inputmode="numeric" min="${esc(active.startPage)}" ${book.total ? `max="${book.total}"` : ""} required></label>
         </div>
-        <p class="hint" id="count"></p>
+        <p class="hint" id="count">${lastNotedPage(active.notes) != null ? `Your last note was at ${esc(pos(book, lastNotedPage(active.notes)))}.` : ""}</p>
         <label><span>Minutes read <small>you can adjust it</small></span>
           <input name="minutes" type="number" inputmode="numeric" min="0" value="${elapsedMinutes(active)}"></label>
-        <label><span>What did you think? <small>optional</small></span>
+        <div id="notesWrap" ${active.notes.length ? "" : "hidden"}>
+          <h2 class="small-h">Notes along the way <span class="count" id="noteCount"></span></h2>
+          <p class="hint">These are saved with the session. You can still edit or delete them.</p>
+          <div id="noteList"></div>
+        </div>
+        <label><span>${active.notes.length ? "Final thoughts" : "What did you think?"} <small>optional</small></span>
           <textarea name="note" rows="5" placeholder="An idea that stayed with you, a passage worth remembering, a question"></textarea></label>
         <p class="error" id="err" role="alert"></p>
         <button class="btn primary" type="submit" id="save">Save session</button>
@@ -337,13 +515,33 @@ async function finishView() {
   const form = document.getElementById("f");
   const err = document.getElementById("err");
   const count = document.getElementById("count");
+  const initialHint = count.textContent;
   form.end.focus();
+
+  // Notes taken while reading: still editable here.
+  const noteCount = document.getElementById("noteCount");
+  mountNotesEditor(document.getElementById("noteList"), {
+    book,
+    startedAt: active.startedAt,
+    read: () => getActive()?.notes || [],
+    write: (notes) => {
+      if (!updateActive(active.startedAt, (a) => ({ ...a, notes }))) {
+        alert("This session was already finished or canceled.");
+        go("#/");
+        return false;
+      }
+    },
+    onChange: (list) => {
+      noteCount.textContent = list.length ? `(${list.length})` : "";
+      document.getElementById("notesWrap").hidden = !list.length;
+    },
+  });
 
   // Live check while typing.
   const check = () => {
     const start = wholeNumber(form.start.value), end = wholeNumber(form.end.value);
     form.end.min = Number.isInteger(start) ? start : 0;
-    if (!Number.isInteger(start) || !Number.isInteger(end)) return (count.textContent = "");
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return (count.textContent = initialHint);
     if (end < start) return (count.textContent = `The ending ${u.one} can't be before the start (${pos(book, start)}).`);
     const n = end - start;
     count.textContent = n === 0 ? `No new ${u.many}. You can still save a note.` : `That's ${n} ${n === 1 ? u.one : u.many}.`;
@@ -382,6 +580,8 @@ async function finishView() {
         from: start,
         to: end,
         note: form.note.value.trim(),
+        notes: notesInOrder(still.notes),
+        startedAt: active.startedAt,
         createdAt: Date.now(),
       });
       await db.saveBook(book); // marks the book as recently updated
@@ -397,7 +597,7 @@ async function finishView() {
   });
 
   document.getElementById("discard").addEventListener("click", () => {
-    if (!confirm("Discard this session? Nothing from it will be saved.")) return;
+    if (!confirm(discardMessage("Discard this session?", getActive()))) return;
     clearActive();
     flash = "Session discarded. Nothing was saved.";
     go(`#/book/${book.id}`);
@@ -445,7 +645,8 @@ async function bookView(id) {
             <span>${[formatTime(s.startTime), formatMinutes(s.minutes)].filter(Boolean).map(esc).join(" · ")}</span>
           </div>
           <div class="range">${esc(pos(book, s.from))} → ${esc(pos(book, s.to))} <em>+${Math.max(0, s.to - s.from)}</em></div>
-          ${s.note ? `<p>${esc(s.note)}</p>` : ""}
+          ${notesListHTML(s.notes, book, sessionStart(s))}
+          ${s.note ? `<p class="final">${esc(s.note)}</p>` : ""}
           <a class="edit" href="#/session/${esc(s.id)}">Edit</a>
         </article>`).join("") : `<p class="muted">No sessions yet. Tap "Start reading" when you sit down with the book.</p>`}
     </main>`;
@@ -558,7 +759,12 @@ async function sessionForm(sessionId, bookIdFromRoute) {
           <label><span data-unit="from">From page</span><input name="from" type="number" inputmode="numeric" min="0" required value="${esc(v.from)}"></label>
           <label><span data-unit="to">To page</span><input name="to" type="number" inputmode="numeric" min="0" required value="${esc(v.to)}"></label>
         </div>
-        <label><span>What did you think? <small>optional</small></span>
+        ${editing && session.notes?.length ? `<div>
+          <h2 class="small-h">Notes along the way</h2>
+          <p class="hint">Edits and deletions here are saved when you tap "Save changes".</p>
+          <div id="noteList"></div>
+        </div>` : ""}
+        <label><span>${editing && session.notes?.length ? "Final thoughts" : "What did you think?"} <small>optional</small></span>
           <textarea name="note" rows="5" placeholder="An idea that stayed with you, a passage worth remembering, a question">${esc(v.note)}</textarea>
         </label>
         <p class="error" id="err" role="alert"></p>
@@ -571,6 +777,18 @@ async function sessionForm(sessionId, bookIdFromRoute) {
   const form = document.getElementById("f");
   const err = document.getElementById("err");
   let fromTouched = editing;
+
+  // Notes taken during the session: edited here, saved with "Save changes".
+  let notes = [...(session?.notes || [])];
+  const noteList = document.getElementById("noteList");
+  if (noteList) {
+    mountNotesEditor(noteList, {
+      book: books.find((b) => b.id === bookId),
+      startedAt: sessionStart(session),
+      read: () => notes,
+      write: (next) => { notes = next; },
+    });
+  }
 
   const bookById = (id) => books.find((b) => b.id === id);
   const applyUnit = () => {
@@ -611,6 +829,8 @@ async function sessionForm(sessionId, bookIdFromRoute) {
       from,
       to,
       note: form.note.value.trim(),
+      notes: notesInOrder(notes),
+      ...(session?.startedAt ? { startedAt: session.startedAt } : {}),
       createdAt: session?.createdAt || Date.now(),
     });
     flash = editing ? "Session updated." : `Saved. You're now at ${pos(book, to)}.`;

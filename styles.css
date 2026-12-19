@@ -153,3 +153,33 @@ textarea { resize: vertical; min-height: 120px; }
 .actions.stack { flex-direction: column; }
 .actions.stack .btn { flex: none; width: 100%; }
 .btn.big { min-height: 60px; font-size: 19px; }
+
+/* Notes during a session */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.quick { margin-top: 28px; padding-top: 4px; border-top: 1px solid var(--line); }
+.quick h2, .small-h { display: flex; gap: 8px; align-items: baseline; }
+.small-h { margin: 8px 0 4px; font-size: 18px; }
+.count { color: var(--muted); font-size: 16px; font-weight: 600; }
+.quick-form { display: grid; gap: 10px; }
+.quick-form textarea { min-height: 88px; }
+.quick-row { display: flex; gap: 10px; align-items: end; }
+.quick-row .page { flex: 0 0 130px; display: grid; gap: 6px; font-weight: 600; }
+.quick-row .page small { font-weight: 400; color: var(--muted); }
+.quick-row .btn { flex: 1; }
+.notes { list-style: none; margin: 12px 0 0; padding: 0; }
+.notes li { padding: 12px 0; border-top: 1px solid var(--line); }
+.notes li:first-child { border-top: 0; }
+.entry .notes { margin: 10px 0 0; padding-left: 12px; border-left: 3px solid var(--gold); }
+.entry .notes li { padding: 6px 0; border-top: 0; }
+.entry .notes p { margin: 2px 0 0; }
+.entry p.final { margin-top: 10px; }
+.nm { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-size: 14px; color: var(--muted); }
+.nm b { color: var(--accent); font-size: 15px; }
+.notes p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.na { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.btn.small { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.notes .editing { display: grid; gap: 10px; }
+.notes .editing label { display: grid; gap: 6px; font-weight: 600; }
+.notes .editing textarea { min-height: 80px; }
+.notes .editing .two { grid-template-columns: minmax(0, 1fr) 120px; }
+.notes .editing small { font-weight: 400; color: var(--muted); }

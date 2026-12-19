@@ -18,7 +18,7 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
 ## Screens
 
 1. **Home**: a "Start reading" button, the session in progress, the books you're reading
-2. **Start → Reading → Finish**: pick a book and confirm the start page (it fills in from where you left off), read with a running clock, then enter the ending page and an optional note. You can cancel at any point without saving.
+2. **Start → Reading → Finish**: pick a book and confirm the start page (it fills in from where you left off), read with a running clock, then enter the ending page and an optional note. While reading you can add quick notes, each with a timestamp and an optional page, and edit or delete them; they're saved with the session. You can cancel at any point without saving.
    **Log a past session**: a form for reading you already did
 3. **Book**: progress, plus every session and its note, which becomes your journal for that book
 4. **Habit**: calendar of reading days, streak, daily goal in minutes
