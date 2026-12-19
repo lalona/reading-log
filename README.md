@@ -45,7 +45,7 @@ When you finish a session you can paste the last sentence you read into **Where 
 - [x] **Step 3:** habit tracking: streak, daily goal, this week, monthly calendar
 - [x] **Step 4:** installable app with icon, works offline
 - [x] **Step 5:** backup: download or share a file, restore (merge or replace), delete all data
-- [ ] **Step 6:** documentation so a new chat, agent or developer can pick up the project and make changes safely
+- [x] **Step 6:** documentation so a new chat, agent or developer can pick up the project and make changes safely
 - [ ] **Later:** sync between devices, daily reminders
 
 ## Install it on your phone
@@ -67,10 +67,16 @@ Then open http://localhost:8000.
 
 ## Tests
 
-The calculation tests run with Node (no install needed):
-
 ```sh
-node tests/habit.test.mjs
-node tests/resume.test.mjs
-node tests/backup.test.mjs
+python3 tests/run_all.py --unit   # Node unit tests, no install needed
+python3 tests/run_all.py          # plus browser tests (needs Playwright)
 ```
+
+See [docs/TESTING.md](docs/TESTING.md).
+
+## For developers and AI agents
+
+- [AGENTS.md](AGENTS.md): start here. What the app is, ground rules, how to make common changes safely
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): routes, data model, storage, how each feature works, decisions
+- [docs/TESTING.md](docs/TESTING.md): unit and browser tests
+- [CHANGELOG.md](CHANGELOG.md): what changed in each step

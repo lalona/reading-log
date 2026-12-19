@@ -32,6 +32,7 @@ const go = (hash) => {
 // #/session/:id       edit a session
 
 async function route() {
+  syncOnline();
   clearInterval(tick);
   tick = null;
   window.scrollTo(0, 0);
@@ -55,17 +56,17 @@ async function route() {
   }
 }
 
+// Offline notice: the app keeps working, this just lets you know.
+const offlinePill = document.getElementById("offline");
+function syncOnline() { if (offlinePill) offlinePill.hidden = navigator.onLine; }
+for (const ev of ["online", "offline", "pageshow", "focus"]) addEventListener(ev, syncOnline);
+syncOnline();
+
 addEventListener("hashchange", route);
 route();
 registerServiceWorker();
 keepDataSafe();
 
-// Offline notice: the app keeps working, this just lets you know.
-const offlinePill = document.getElementById("offline");
-const syncOnline = () => { if (offlinePill) offlinePill.hidden = navigator.onLine; };
-addEventListener("online", syncOnline);
-addEventListener("offline", syncOnline);
-syncOnline();
 
 // The install card on the home screen updates when Chrome makes installing possible.
 onInstallChange(() => {
