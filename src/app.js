@@ -4,6 +4,7 @@ import {
   unitOf, pos, isPercent, tooFar, byReadingOrder, currentPosition, percent, safeLink,
 } from "./format.js";
 import { stopOf, stopFields, stopFieldValue } from "./resume.js";
+import { addDays, dayTotals, streaks, goalStreak, weekStartDay, weekOf, monthGrid, level, sumMinutes } from "./habit.js";
 import { getActive, startActive, updateActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
 
 const app = document.getElementById("app");
@@ -20,6 +21,7 @@ const go = (hash) => {
 // #/start[/:bookId]   start a reading session
 // #/reading           the session in progress
 // #/finish            finish the session: ending page and note
+// #/habit             streak, daily goal, week and calendar
 // #/book/new          add a book
 // #/book/:id          a book and its journal
 // #/book/:id/edit     edit a book
@@ -36,6 +38,7 @@ async function route() {
     if ((m = h.match(/^#\/start(?:\/([\w-]+))?$/))) return await startView(m[1]);
     if (h === "#/reading") return await readingView();
     if (h === "#/finish") return await finishView();
+    if (h === "#/habit") return await habitView();
     if (h === "#/book/new") return await bookForm();
     if ((m = h.match(/^#\/book\/([\w-]+)\/edit$/))) return await bookForm(m[1]);
     if ((m = h.match(/^#\/book\/([\w-]+)$/))) return await bookView(m[1]);
@@ -278,10 +281,12 @@ async function home() {
   }
 
   const active = getActive();
+  const goal = await db.getSetting("dailyGoal");
   app.innerHTML = `${header("Reading Log", { sub })}
     <main class="wrap">
       ${takeFlash()}
       ${activeBanner(books)}
+      ${habitCardHTML(sessions, goal)}
       <div class="actions">
         ${active ? "" : `<a class="btn primary" href="#/start">Start reading</a>`}
         <a class="btn" href="#/log">Log a past session</a>
@@ -306,6 +311,191 @@ async function home() {
     </main>`;
 
   startTick();
+}
+
+// ---------- Habit ----------
+
+const weekdayShort = (iso) => new Date(iso + "T12:00").toLocaleDateString(undefined, { weekday: "short" });
+const weekdayNarrow = (iso) => new Date(iso + "T12:00").toLocaleDateString(undefined, { weekday: "narrow" });
+
+function habitCardHTML(sessions, goal) {
+  const days = dayTotals(sessions);
+  const today = todayISO();
+  const { current, readToday } = streaks(days, today);
+  const mins = days[today]?.minutes || 0;
+  const p = goal ? Math.min(100, Math.round((mins / goal) * 100)) : null;
+  const line = !sessions.length
+    ? "Your streak starts with your first session."
+    : readToday
+      ? (goal ? (mins >= goal ? "Goal met today. Nice work." : `${goal - mins} min to reach your goal.`) : "You read today.")
+      : current ? `Read today to keep your ${current}-day streak.` : "Start a new streak today.";
+  return `<a class="habit-card" href="#/habit">
+    <div class="hc-streak"><b>${current}</b><span>day${current === 1 ? "" : "s"} in a row</span></div>
+    <div class="hc-today">
+      <span class="k">Today</span>
+      <b>${goal ? `${mins} / ${goal} min` : `${mins} min`}</b>
+      ${p !== null ? `<span class="bar"><b style="width:${p}%"></b></span>` : ""}
+      <span class="hc-line">${esc(line)}</span>
+    </div>
+    <span class="go">Habit ›</span>
+  </a>`;
+}
+
+async function habitView() {
+  const [books, sessions, goal] = await Promise.all([db.getBooks(), db.getSessions(), db.getSetting("dailyGoal")]);
+  const bookById = Object.fromEntries(books.map((b) => [b.id, b]));
+  const days = dayTotals(sessions);
+  const today = todayISO();
+  const start = weekStartDay(navigator.language);
+  const { current, longest, readToday } = streaks(days, today);
+  const goalDays = goalStreak(days, today, goal);
+  const week = weekOf(today, start);
+  const weekMins = sumMinutes(days, week);
+  const weekRead = week.filter((d) => days[d]).length;
+  const todayMins = days[today]?.minutes || 0;
+  const lastWeekMins = sumMinutes(days, week.map((d) => addDays(d, -7)));
+  const totalMins = sessions.reduce((s, x) => s + (x.minutes || 0), 0);
+  const readingDays = Object.keys(days).length;
+  const finished = books.filter((b) => {
+    if (!b.total) return false;
+    return currentPosition(sessions.filter((s) => s.bookId === b.id)) >= b.total;
+  }).length;
+
+  const scale = Math.max(goal || 0, ...week.map((d) => days[d]?.minutes || 0), 10);
+  const weekBars = week.map((d) => {
+    const m = days[d]?.minutes || 0;
+    const h = Math.round((m / scale) * 100);
+    const met = goal && m >= goal;
+    return `<div class="wd ${d === today ? "today" : ""} ${d > today ? "future" : ""}" title="${esc(formatDate(d))}: ${m} min">
+      <span class="wm">${m ? m : days[d] ? "✓" : ""}</span>
+      <span class="wcol"><b class="${met ? "met" : ""}" style="height:${days[d] && !m ? 4 : h}%"></b>${goal ? `<i class="gl" style="bottom:${Math.round((goal / scale) * 100)}%"></i>` : ""}</span>
+      <span class="wl">${esc(weekdayNarrow(d))}</span>
+    </div>`;
+  }).join("");
+
+  const todayP = goal ? Math.min(100, Math.round((todayMins / goal) * 100)) : null;
+  const weekDiff = weekMins - lastWeekMins;
+
+  app.innerHTML = `${header("Your reading habit", { back: "#/" })}
+    <main class="wrap">
+      <section class="streak-hero">
+        <div class="big-num"><b>${current}</b><span>day${current === 1 ? "" : "s"} in a row</span></div>
+        <p>${!sessions.length ? "Finish your first session to start a streak."
+          : readToday ? "You've read today. Your streak is safe."
+          : current ? `Read today to keep it going.` : "No reading yesterday or today yet. Today is a good day to start again."}</p>
+        <p class="muted">Longest streak: ${longest} day${longest === 1 ? "" : "s"}${goal ? ` · Goal met ${goalDays} day${goalDays === 1 ? "" : "s"} in a row` : ""}</p>
+      </section>
+
+      <section class="today-box">
+        <div class="tb-head"><span class="k">Today</span><b>${todayMins} min</b>${goal ? `<span class="muted">of ${goal} min goal</span>` : ""}</div>
+        ${todayP !== null ? `<div class="bar big"><b style="width:${todayP}%"></b></div>
+          <p class="muted">${todayMins >= goal ? "Goal met." : `${goal - todayMins} min to go.`}</p>` : `<p class="muted">Set a daily goal below to track it here.</p>`}
+      </section>
+
+      <h2>This week</h2>
+      <p class="muted">${weekMins} min · read on ${weekRead} of 7 days${lastWeekMins || weekMins ? ` · ${weekDiff === 0 ? "same as" : `${Math.abs(weekDiff)} min ${weekDiff > 0 ? "more than" : "less than"}`} last week` : ""}</p>
+      <div class="week">${weekBars}</div>
+      ${goal ? `<p class="hint week-key"><i class="gl-key"></i> Daily goal (${goal} min)</p>` : ""}
+
+      <h2>Calendar</h2>
+      <div id="cal"></div>
+      <div id="dayDetail" class="day-detail"></div>
+
+      <h2>Daily goal</h2>
+      <form id="goalForm" class="goal-form" novalidate>
+        <label><span>Minutes per day</span>
+          <input name="goal" type="number" inputmode="numeric" min="1" max="600" placeholder="e.g. 20" value="${esc(goal ?? "")}"></label>
+        <button class="btn primary" type="submit">Save goal</button>
+        ${goal ? `<button class="btn" type="button" id="clearGoal">No goal</button>` : ""}
+      </form>
+      <p class="error" id="goalErr" role="alert"></p>
+      <p class="hint">Any session counts toward your streak. The goal tracks minutes, so log minutes or use Start reading to time them.</p>
+
+      <h2>All time</h2>
+      <div class="totals">
+        <div><b>${formatMinutes(totalMins) || "0 min"}</b><span>reading</span></div>
+        <div><b>${sessions.length}</b><span>session${sessions.length === 1 ? "" : "s"}</span></div>
+        <div><b>${readingDays}</b><span>reading day${readingDays === 1 ? "" : "s"}</span></div>
+        <div><b>${finished}</b><span>book${finished === 1 ? "" : "s"} finished</span></div>
+      </div>
+    </main>`;
+
+  // Calendar with month navigation and day details.
+  const now = new Date();
+  let year = now.getFullYear(), month = now.getMonth();
+  let selected = null;
+  const firstSessionDate = sessions.map((s) => s.date).sort()[0];
+
+  const renderCal = () => {
+    const weeks = monthGrid(year, month, start);
+    const label = new Date(year, month, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    const monthDays = weeks.flat().filter(Boolean);
+    const monthMins = sumMinutes(days, monthDays);
+    const monthRead = monthDays.filter((d) => days[d]).length;
+    const isCurrent = year === now.getFullYear() && month === now.getMonth();
+    const canBack = firstSessionDate && `${year}-${String(month + 1).padStart(2, "0")}` > firstSessionDate.slice(0, 7);
+    document.getElementById("cal").innerHTML = `
+      <div class="cal-head">
+        <button type="button" class="btn small" id="prevM" ${canBack ? "" : "disabled"} aria-label="Previous month">‹</button>
+        <div><b>${esc(label)}</b><span class="muted">${monthRead} day${monthRead === 1 ? "" : "s"} · ${formatMinutes(monthMins) || "0 min"}</span></div>
+        <button type="button" class="btn small" id="nextM" ${isCurrent ? "disabled" : ""} aria-label="Next month">›</button>
+      </div>
+      <div class="cal-grid" role="grid">
+        ${weeks[0].map((_, i) => `<span class="cal-wd">${esc(weekdayNarrow(addDays(weekOf(today, start)[0], i)))}</span>`).join("")}
+        ${weeks.flat().map((d) => d ? `<button type="button" class="cal-day l${level(days[d], goal)} ${d === today ? "today" : ""} ${d === selected ? "sel" : ""}" data-day="${d}" ${d > today ? "disabled" : ""}
+            aria-label="${esc(formatDate(d))}: ${days[d] ? `${days[d].minutes} min` : "no reading"}">${Number(d.slice(8))}</button>` : `<span></span>`).join("")}
+      </div>
+      <div class="legend"><span>Less</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><span>${goal ? "Goal met" : "More"}</span></div>`;
+    document.getElementById("prevM").onclick = () => { month--; if (month < 0) { month = 11; year--; } renderCal(); };
+    document.getElementById("nextM").onclick = () => { month++; if (month > 11) { month = 0; year++; } renderCal(); };
+  };
+
+  const renderDay = () => {
+    const box = document.getElementById("dayDetail");
+    if (!selected) return (box.innerHTML = "");
+    const list = sessions.filter((s) => s.date === selected).sort(byReadingOrder);
+    box.innerHTML = `<h3>${esc(formatDate(selected))}</h3>` + (list.length
+      ? `<p class="muted">${formatMinutes(days[selected].minutes) || "No minutes logged"} · ${list.length} session${list.length === 1 ? "" : "s"}</p>
+         <ul class="day-list">${list.map((s) => {
+           const b = bookById[s.bookId];
+           return `<li><a href="#/book/${esc(s.bookId)}"><b>${esc(b?.title || "Deleted book")}</b>
+             <span>${[formatTime(s.startTime), formatMinutes(s.minutes), b ? `${pos(b, s.from)} → ${pos(b, s.to)}` : ""].filter(Boolean).map(esc).join(" · ")}</span></a></li>`;
+         }).join("")}</ul>`
+      : `<p class="muted">No reading this day.</p>`);
+  };
+
+  document.getElementById("cal").addEventListener("click", (e) => {
+    const cell = e.target.closest("[data-day]");
+    if (!cell) return;
+    selected = selected === cell.dataset.day ? null : cell.dataset.day;
+    renderCal();
+    renderDay();
+  });
+  renderCal();
+
+  // Goal
+  const gf = document.getElementById("goalForm");
+  const gErr = document.getElementById("goalErr");
+  gf.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const g = wholeNumber(gf.goal.value);
+    if (g === null || Number.isNaN(g) || g < 1 || g > 600) return (gErr.textContent = "Enter a goal between 1 and 600 minutes.");
+    await db.setSetting("dailyGoal", g);
+    flash = `Daily goal set to ${g} min.`;
+    habitView().then(showFlashAtTop);
+  });
+  document.getElementById("clearGoal")?.addEventListener("click", async () => {
+    await db.setSetting("dailyGoal", null);
+    flash = "Daily goal removed.";
+    habitView().then(showFlashAtTop);
+  });
+}
+
+// For screens that re-render themselves: show the pending flash under the header.
+function showFlashAtTop() {
+  const main = app.querySelector("main");
+  if (main && flash) main.insertAdjacentHTML("afterbegin", takeFlash());
+  window.scrollTo(0, 0);
 }
 
 // ---------- Start a session ----------

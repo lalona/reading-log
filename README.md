@@ -21,7 +21,7 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
 2. **Start → Reading → Finish**: pick a book and confirm the start page (it fills in from where you left off), read with a running clock, then enter the ending page and an optional note. While reading you can add quick notes, each with a timestamp and an optional page, and edit or delete them; they're saved with the session. You can cancel at any point without saving.
    **Log a past session**: a form for reading you already did
 3. **Book**: progress, plus every session and its note, which becomes your journal for that book
-4. **Habit**: calendar of reading days, streak, daily goal in minutes
+4. **Habit**: your streak (any session counts; it stays alive until today ends), today's minutes against a daily goal, this week's minutes by day, a monthly calendar shaded by minutes (tap a day to see its sessions) and all-time totals
 5. **Settings**: export and import a backup file
 
 ## Continue reading where you stopped
@@ -39,7 +39,7 @@ When you finish a session you can paste the last sentence you read into **Where 
 
 - [x] **Step 1:** repo, GitHub Pages, a first page live
 - [x] **Step 2:** books, session logging, and the start → reading → finish flow
-- [ ] **Step 3:** habit tracking: minutes, streak, calendar, daily goal
+- [x] **Step 3:** habit tracking: streak, daily goal, this week, monthly calendar
 - [ ] **Step 4:** PWA: install to home screen, offline
 - [ ] **Step 5:** backup export and import
 - [ ] **Later:** sync between devices, daily reminders
@@ -53,3 +53,12 @@ python3 -m http.server 8000
 ```
 
 Then open http://localhost:8000.
+
+## Tests
+
+The calculation tests run with Node (no install needed):
+
+```sh
+node tests/habit.test.mjs
+node tests/resume.test.mjs
+```

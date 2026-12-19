@@ -1,0 +1,14 @@
+import { fragmentFor, linkWithText, textFromLink, stopFields, cleanSnippet } from "../src/resume.js";
+const eq=(a,b,m)=>{ if(a!==b){console.log("FAIL",m,"\n  got ",a,"\n  want",b); process.exitCode=1} else console.log("ok  ",m) };
+eq(fragmentFor("Dios es amor."), "text=Dios%20es%20amor.", "short exact");
+eq(fragmentFor("  “La persona   humana,\n es el camino”  "), "text=La%20persona%20humana%2C%20es%20el%20camino", "cleans quotes/spaces, encodes comma");
+eq(fragmentFor("one two three four five six seven eight nine ten"), "text=one%20two%20three%20four,seven%20eight%20nine%20ten", "long -> range");
+eq(fragmentFor("well-known self-evident"), "text=well%2Dknown%20self%2Devident", "hyphens encoded");
+eq(linkWithText("https://a.com/x", "hola"), "https://a.com/x#:~:text=hola", "no hash");
+eq(linkWithText("https://a.com/x#sec", "hola"), "https://a.com/x#sec:~:text=hola", "keeps #section");
+eq(linkWithText("https://a.com/x#:~:text=old", "hola"), "https://a.com/x#:~:text=hola", "replaces old fragment");
+eq(textFromLink("https://a.com/x#:~:text=the%20quick,lazy%20dog"), "the quick … lazy dog", "reads range");
+eq(textFromLink("https://a.com/x#:~:text=pre-,the%20fox,-suf"), "the fox", "drops prefix/suffix");
+eq(textFromLink("https://a.com/x"), "", "no fragment");
+eq(JSON.stringify(stopFields("https://a.com/x#:~:text=hi")), '{"stopText":"","stopLink":"https://a.com/x#:~:text=hi"}', "pasted link");
+eq(JSON.stringify(stopFields(" «el camino» ")), '{"stopText":"el camino","stopLink":""}', "pasted text");

@@ -2,10 +2,11 @@
 //
 // books:    { id, title, author, unit: "page" | "paragraph", total, link, createdAt, updatedAt }
 // sessions: { id, bookId, date: "YYYY-MM-DD", startTime: "HH:MM", minutes,
-//             from, to, note, createdAt, updatedAt }
+//             from, to, note, notes, stopText, stopLink, startedAt, createdAt, updatedAt }
+// settings: { key, value }   e.g. { key: "dailyGoal", value: 20 }
 
 const DB_NAME = "reading-log";
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: added "settings"
 
 let opening = null;
 
@@ -22,10 +23,21 @@ function open() {
         const sessions = db.createObjectStore("sessions", { keyPath: "id" });
         sessions.createIndex("bookId", "bookId");
       }
+      if (!db.objectStoreNames.contains("settings")) {
+        db.createObjectStore("settings", { keyPath: "key" });
+      }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      // If a newer version of the app opens in another tab, let it upgrade.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
+    request.onblocked = () =>
+      reject(new Error("Please close other tabs with Reading Log open, then reload this page."));
   });
+  opening.catch(() => (opening = null));
   return opening;
 }
 
@@ -84,3 +96,11 @@ export const saveSession = (session) =>
 
 export const deleteSession = (id) =>
   run("sessions", "readwrite", (tx) => req(tx.objectStore("sessions").delete(id)));
+
+export const getSetting = async (key, fallback = null) => {
+  const row = await run("settings", "readonly", (tx) => req(tx.objectStore("settings").get(key)));
+  return row ? row.value : fallback;
+};
+
+export const setSetting = (key, value) =>
+  run("settings", "readwrite", (tx) => req(tx.objectStore("settings").put({ key, value })));
