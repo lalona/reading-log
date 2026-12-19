@@ -274,3 +274,19 @@ textarea { resize: vertical; min-height: 120px; }
 .totals div { padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: grid; }
 .totals b { font-size: 22px; }
 .totals span { font-size: 14px; color: var(--muted); }
+
+/* Install and offline */
+.install {
+  display: grid; gap: 12px; margin-top: 16px; padding: 14px 16px; border-radius: 14px;
+  border: 1px dashed var(--accent); background: var(--bg);
+}
+.install b { display: block; }
+.install span { display: block; font-size: 15px; color: var(--muted); }
+.install .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.install .row .btn { flex: 1 1 120px; }
+.offline-pill {
+  position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  margin: 0; padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--bg);
+  font-size: 14px; font-weight: 600; white-space: nowrap; z-index: 10; box-shadow: 0 4px 16px rgba(0,0,0,.2);
+}
+.band { padding-top: calc(18px + env(safe-area-inset-top)); }

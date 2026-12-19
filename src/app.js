@@ -4,6 +4,7 @@ import {
   unitOf, pos, isPercent, tooFar, byReadingOrder, currentPosition, percent, safeLink,
 } from "./format.js";
 import { stopOf, stopFields, stopFieldValue } from "./resume.js";
+import { registerServiceWorker, keepDataSafe, installOffer, promptInstall, dismissInstall, onInstallChange } from "./pwa.js";
 import { addDays, dayTotals, streaks, goalStreak, weekStartDay, weekOf, monthGrid, level, sumMinutes } from "./habit.js";
 import { getActive, startActive, updateActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
 
@@ -53,6 +54,39 @@ async function route() {
 
 addEventListener("hashchange", route);
 route();
+registerServiceWorker();
+keepDataSafe();
+
+// Offline notice: the app keeps working, this just lets you know.
+const offlinePill = document.getElementById("offline");
+const syncOnline = () => { if (offlinePill) offlinePill.hidden = navigator.onLine; };
+addEventListener("online", syncOnline);
+addEventListener("offline", syncOnline);
+syncOnline();
+
+// The install card on the home screen updates when Chrome makes installing possible.
+onInstallChange(() => {
+  const slot = document.getElementById("installSlot");
+  if (slot) renderInstall(slot);
+});
+
+function renderInstall(slot) {
+  const offer = installOffer();
+  if (!offer) return (slot.innerHTML = "");
+  slot.innerHTML = offer === "button"
+    ? `<div class="install">
+        <div><b>Install Reading Log</b><span>Opens from your home screen like an app and works without internet.</span></div>
+        <div class="row"><button type="button" class="btn primary" id="installBtn">Install</button><button type="button" class="btn" id="installLater">Not now</button></div>
+      </div>`
+    : `<div class="install">
+        <div><b>Add Reading Log to your home screen</b><span>In Safari, tap the Share button, then "Add to Home Screen". It will open like an app and work without internet.</span></div>
+        <div class="row"><button type="button" class="btn" id="installLater">Got it</button></div>
+      </div>`;
+  slot.querySelector("#installBtn")?.addEventListener("click", async () => {
+    if (await promptInstall()) slot.innerHTML = "";
+  });
+  slot.querySelector("#installLater").addEventListener("click", () => dismissInstall());
+}
 
 // ---------- Shared pieces ----------
 
@@ -287,6 +321,7 @@ async function home() {
       ${takeFlash()}
       ${activeBanner(books)}
       ${habitCardHTML(sessions, goal)}
+      <div id="installSlot"></div>
       <div class="actions">
         ${active ? "" : `<a class="btn primary" href="#/start">Start reading</a>`}
         <a class="btn" href="#/log">Log a past session</a>
@@ -311,6 +346,7 @@ async function home() {
     </main>`;
 
   startTick();
+  renderInstall(document.getElementById("installSlot"));
 }
 
 // ---------- Habit ----------

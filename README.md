@@ -32,7 +32,10 @@ When you finish a session you can paste the last sentence you read into **Where 
 
 - Plain HTML, CSS and JavaScript, with no build step
 - Data saved on the device with IndexedDB, plus a JSON backup you can export
-- Installable and usable offline as a PWA (web app manifest + service worker)
+- Installable and usable offline as a PWA: `manifest.webmanifest` + `sw.js`
+  - The service worker is network-first: online you always get the newest files, offline it uses the saved copy
+  - **When you add a new file the app needs, add it to `SHELL` in `sw.js`** so it's available offline
+- Asks the browser to keep the data even when the phone is low on space (`navigator.storage.persist`)
 - Hosted on GitHub Pages from the `main` branch
 
 ## Roadmap
@@ -40,9 +43,16 @@ When you finish a session you can paste the last sentence you read into **Where 
 - [x] **Step 1:** repo, GitHub Pages, a first page live
 - [x] **Step 2:** books, session logging, and the start → reading → finish flow
 - [x] **Step 3:** habit tracking: streak, daily goal, this week, monthly calendar
-- [ ] **Step 4:** PWA: install to home screen, offline
+- [x] **Step 4:** installable app with icon, works offline
 - [ ] **Step 5:** backup export and import
 - [ ] **Later:** sync between devices, daily reminders
+
+## Install it on your phone
+
+- **Android (Chrome):** open the site and tap **Install** on the home screen card, or use Chrome's menu → **Add to Home screen**.
+- **iPhone (Safari):** tap **Share → Add to Home Screen**.
+
+Long-press the icon for shortcuts to **Start reading** and **Your reading habit** (Android).
 
 ## Run it locally
 
