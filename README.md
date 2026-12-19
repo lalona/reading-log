@@ -10,8 +10,8 @@ Live site (once GitHub Pages is on): https://lalona.github.io/reading-log/
 
 | Item | Fields |
 |---|---|
-| Book | title, author, total pages, link (optional, for e-books) |
-| Session | book, date, start time, minutes read, from page, to page, note |
+| Book | title, author, counted by pages, paragraphs or percent (for articles), total, link (optional) |
+| Session | book, date, start time, minutes read, from, to, notes along the way, final note, where I stopped |
 
 Current page, pages read, streak and weekly minutes are calculated from the sessions. "From page" fills in automatically from where your last session ended.
 
@@ -23,6 +23,10 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
 3. **Book**: progress, plus every session and its note, which becomes your journal for that book
 4. **Habit**: calendar of reading days, streak, daily goal in minutes
 5. **Settings**: export and import a backup file
+
+## Continue reading where you stopped
+
+When you finish a session you can paste the last sentence you read into **Where I stopped**. If the book has a link, the app builds a [text fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment/Text_fragments) link (`…#:~:text=…`), so **Continue reading** opens the page scrolled to that sentence and highlighted. You can also paste a link from Chrome's "Copy link to highlight". If the page's text changes, the link simply opens the top of the page, and your % or page number is still there.
 
 ## How it's built
 

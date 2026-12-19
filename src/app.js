@@ -1,8 +1,9 @@
 import * as db from "./db.js";
 import {
   esc, todayISO, nowTime, formatDate, formatTime, formatMinutes,
-  unitOf, pos, byReadingOrder, currentPosition, percent, safeLink,
+  unitOf, pos, isPercent, tooFar, byReadingOrder, currentPosition, percent, safeLink,
 } from "./format.js";
+import { stopOf, stopFields, stopFieldValue } from "./resume.js";
 import { getActive, startActive, updateActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
 
 const app = document.getElementById("app");
@@ -92,6 +93,7 @@ const groupByBook = (sessions) =>
 
 function progressText(book, n) {
   const p = percent(n, book.total);
+  if (isPercent(book)) return `${pos(book, n)} read`;
   return book.total ? `${pos(book, n)} of ${book.total} · ${p}%` : pos(book, n);
 }
 
@@ -168,7 +170,7 @@ function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
       <li class="editing" data-id="${esc(n.id)}">
         <div class="two">
           <label class="grow">Note<textarea data-edit-text rows="3">${esc(n.text)}</textarea></label>
-          <label class="page">${u.one[0].toUpperCase() + u.one.slice(1)} <small>optional</small><input data-edit-page type="number" inputmode="numeric" min="0" value="${esc(n.page ?? "")}"></label>
+          <label class="page">${u.Label} <small>optional</small><input data-edit-page type="number" inputmode="numeric" min="0" value="${esc(n.page ?? "")}"></label>
         </div>
         <p class="error" data-edit-err role="alert"></p>
         <div class="na"><button type="button" class="btn primary" data-save>Save note</button><button type="button" class="btn" data-cancel>Cancel</button></div>
@@ -208,7 +210,7 @@ function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
       const page = wholeNumber(li.querySelector("[data-edit-page]").value);
       if (!text) return (err.textContent = "A note can't be empty. Use Delete to remove it.");
       if (Number.isNaN(page)) return (err.textContent = `The ${u.one} should be a whole number, or left empty.`);
-      if (book.total && page > book.total) return (err.textContent = `This book has ${book.total} ${u.many}.`);
+      if (book.total && page > book.total) return (err.textContent = tooFar(book));
       if (write(read().map((n) => (n.id === id ? { ...n, text, page } : n))) === false) return;
       editingId = null;
       render();
@@ -218,6 +220,38 @@ function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
   render();
   return { render };
 }
+
+// "Where I stopped" field, for the finish screen and the session form.
+function stopFieldHTML(book, value = "") {
+  return `<label><span>Where I stopped <small>optional</small></span>
+    <textarea name="stop" rows="2" placeholder="Paste the last sentence you read">${esc(value)}</textarea>
+    <span class="hint">${book?.link
+      ? `"Continue reading" will open the ${isPercent(book) ? "article" : "book"} at this sentence. You can also paste a "Copy link to highlight" link from Chrome.`
+      : `Helps you find your place next time. Add a link to the book to get a "Continue reading" button, or paste a "Copy link to highlight" link here.`}</span>
+  </label>`;
+}
+
+// "You stopped at …" box with a Continue reading button.
+function stopBoxHTML(stop, { label = "You stopped at" } = {}) {
+  if (!stop || (!stop.text && !stop.link)) return "";
+  return `<div class="stop">
+    <span class="k">${esc(label)}</span>
+    ${stop.text ? `<q>${esc(stop.text)}</q>` : ""}
+    ${stop.link ? `<a class="btn primary" href="${esc(stop.link)}" target="_blank" rel="noopener">Continue reading ›</a>` : ""}
+  </div>`;
+}
+
+// One line in the journal: Stopped at "…" · Open here
+function stopLineHTML(stop) {
+  if (!stop || (!stop.text && !stop.link)) return "";
+  return `<p class="stopline"><span>Stopped at</span> ${stop.text ? `<q>${esc(stop.text)}</q>` : ""}${stop.link ? ` <a href="${esc(stop.link)}" target="_blank" rel="noopener">Open here ›</a>` : ""}</p>`;
+}
+
+// The latest session of a book that has a "Where I stopped".
+const lastStop = (sessions, book) => {
+  const s = [...sessions].sort(byReadingOrder).reverse().find((x) => x.stopText || x.stopLink);
+  return s ? stopOf(s, book) : null;
+};
 
 // ---------- Home ----------
 
@@ -327,6 +361,7 @@ async function startView(bookIdFromRoute) {
           <input name="start" type="number" inputmode="numeric" min="0" required>
           <span class="hint" id="startHint"></span>
         </label>
+        <div id="stopBox"></div>
         <p class="error" id="err" role="alert"></p>
         <button class="btn primary" type="submit">Start session</button>
         <a class="btn" href="${back}">Cancel</a>
@@ -340,13 +375,15 @@ async function startView(bookIdFromRoute) {
   const fill = () => {
     const book = books.find((b) => b.id === form.book.value);
     const u = unitOf(book);
-    document.querySelector('[data-unit="start"]').textContent = `Start ${u.one}`;
+    document.querySelector('[data-unit="start"]').textContent = `Start ${u.label}`;
     const last = lastPageOf(book.id);
     if (!touched) form.start.value = last;
     document.getElementById("startHint").textContent = hasSessions(book.id)
       ? `You left off at ${pos(book, last)}. Change it if you're starting somewhere else.`
       : `No sessions yet. 0 means you're starting from the beginning.`;
     form.start.max = book.total || "";
+    document.getElementById("stopBox").innerHTML =
+      stopBoxHTML(lastStop(sessions.filter((s) => s.bookId === book.id), book), { label: "Last time you stopped at" });
   };
   fill();
 
@@ -359,8 +396,8 @@ async function startView(bookIdFromRoute) {
     const u = unitOf(book);
     const start = wholeNumber(form.start.value);
     if (start === null || Number.isNaN(start)) return (err.textContent = `Please enter the ${u.one} you're starting at (a whole number, 0 or more).`);
-    if (book.total && start > book.total) return (err.textContent = `This book has ${book.total} ${u.many}.`);
-    if (book.total && start === book.total) return (err.textContent = `You're already at the last ${u.one}. Edit the book's total if it's wrong.`);
+    if (book.total && start > book.total) return (err.textContent = tooFar(book));
+    if (book.total && start === book.total) return (err.textContent = isPercent(book) ? "You're already at 100%." : `You're already at the last ${u.one}. Edit the book's total if it's wrong.`);
     startActive({ bookId: book.id, startPage: start });
     go("#/reading");
   });
@@ -402,6 +439,7 @@ async function readingView() {
   if (!active) return go("#/");
   const started = new Date(active.startedAt);
   const u = unitOf(book);
+  const stop = lastStop(await db.getSessionsForBook(book.id), book);
 
   app.innerHTML = `${header(book.title, { back: "#/", sub: book.author ? esc(book.author) : "" })}
     <main class="wrap">
@@ -410,6 +448,8 @@ async function readingView() {
         <b data-elapsed>${formatElapsed(elapsedMs(active))}</b>
         <p class="muted">Started ${esc(formatTime(nowTime(started)))}${todayISO(started) !== todayISO() ? ` on ${esc(formatDate(todayISO(started)))}` : ""} at ${esc(pos(book, active.startPage))}</p>
       </section>
+      ${stopBoxHTML(stop, { label: "Pick up from" })}
+      ${!stop?.link && safeLink(book.link) ? `<div class="actions"><a class="btn" href="${esc(safeLink(book.link))}" target="_blank" rel="noopener">Open ${isPercent(book) ? "article" : "book"} ›</a></div>` : ""}
       <div class="actions stack">
         <a class="btn primary big" href="#/finish">Finish session</a>
       </div>
@@ -421,7 +461,7 @@ async function readingView() {
           <label class="sr" for="qnText">Note</label>
           <textarea id="qnText" rows="3" placeholder="A thought, a quote, a question…"></textarea>
           <div class="quick-row">
-            <label class="page"><span>${u.one[0].toUpperCase() + u.one.slice(1)} <small>optional</small></span>
+            <label class="page"><span>${u.Label} <small>optional</small></span>
               <input id="qnPage" type="number" inputmode="numeric" min="0" ${book.total ? `max="${book.total}"` : ""} placeholder="e.g. ${esc(lastNotedPage(active.notes) ?? active.startPage)}"></label>
             <button class="btn primary" type="submit">Add note</button>
           </div>
@@ -463,7 +503,7 @@ async function readingView() {
     const p = wholeNumber(page.value);
     if (!t) { qnErr.textContent = "Write something first."; return text.focus(); }
     if (Number.isNaN(p)) return (qnErr.textContent = `The ${u.one} should be a whole number, or left empty.`);
-    if (book.total && p > book.total) return (qnErr.textContent = `This book has ${book.total} ${u.many}.`);
+    if (book.total && p > book.total) return (qnErr.textContent = tooFar(book));
     if (write([...read(), { id: db.newId(), text: t, page: p, at: Date.now() }]) === false) return;
     text.value = "";
     if (p != null) page.placeholder = `e.g. ${p}`;
@@ -491,8 +531,8 @@ async function finishView() {
       <p class="muted summary">Reading for <b data-elapsed>${formatElapsed(elapsedMs(active))}</b>, started at ${esc(pos(book, active.startPage))}.</p>
       <form id="f" class="form" novalidate>
         <div class="two">
-          <label>Start ${u.one}<input name="start" type="number" inputmode="numeric" min="0" required value="${esc(active.startPage)}"></label>
-          <label>Ending ${u.one}<input name="end" type="number" inputmode="numeric" min="${esc(active.startPage)}" ${book.total ? `max="${book.total}"` : ""} required></label>
+          <label>Start ${u.label}<input name="start" type="number" inputmode="numeric" min="0" required value="${esc(active.startPage)}"></label>
+          <label>Ending ${u.label}<input name="end" type="number" inputmode="numeric" min="${esc(active.startPage)}" ${book.total ? `max="${book.total}"` : ""} required></label>
         </div>
         <p class="hint" id="count">${lastNotedPage(active.notes) != null ? `Your last note was at ${esc(pos(book, lastNotedPage(active.notes)))}.` : ""}</p>
         <label><span>Minutes read <small>you can adjust it</small></span>
@@ -504,6 +544,7 @@ async function finishView() {
         </div>
         <label><span>${active.notes.length ? "Final thoughts" : "What did you think?"} <small>optional</small></span>
           <textarea name="note" rows="5" placeholder="An idea that stayed with you, a passage worth remembering, a question"></textarea></label>
+        ${stopFieldHTML(book)}
         <p class="error" id="err" role="alert"></p>
         <button class="btn primary" type="submit" id="save">Save session</button>
         <a class="btn" href="#/reading">Back to reading</a>
@@ -544,7 +585,7 @@ async function finishView() {
     if (!Number.isInteger(start) || !Number.isInteger(end)) return (count.textContent = initialHint);
     if (end < start) return (count.textContent = `The ending ${u.one} can't be before the start (${pos(book, start)}).`);
     const n = end - start;
-    count.textContent = n === 0 ? `No new ${u.many}. You can still save a note.` : `That's ${n} ${n === 1 ? u.one : u.many}.`;
+    count.textContent = n === 0 ? `No progress this time. You can still save notes.` : `That's ${u.amount(n)}.`;
   };
   form.start.addEventListener("input", check);
   form.end.addEventListener("input", check);
@@ -560,7 +601,7 @@ async function finishView() {
     if (end === null) { err.textContent = `Please enter the ${u.one} you stopped at.`; return form.end.focus(); }
     if (Number.isNaN(end)) return (err.textContent = `The ending ${u.one} should be a whole number.`);
     if (end < start) { err.textContent = `The ending ${u.one} (${end}) can't be less than the start ${u.one} (${start}).`; return form.end.focus(); }
-    if (book.total && end > book.total) return (err.textContent = `This book has ${book.total} ${u.many}. Edit the book if the total is wrong.`);
+    if (book.total && end > book.total) return (err.textContent = `${tooFar(book)}${isPercent(book) ? "" : " Edit the book if the total is wrong."}`);
     if (Number.isNaN(minutes)) return (err.textContent = "Minutes should be a whole number, or left empty.");
 
     document.getElementById("save").disabled = true;
@@ -581,6 +622,7 @@ async function finishView() {
         to: end,
         note: form.note.value.trim(),
         notes: notesInOrder(still.notes),
+        ...stopFields(form.stop.value),
         startedAt: active.startedAt,
         createdAt: Date.now(),
       });
@@ -619,21 +661,23 @@ async function bookView(id) {
   const journal = [...sessions].reverse();
   const active = getActive();
   const activeHere = active && active.bookId === book.id;
+  const stop = lastStop(sessions, book);
 
   app.innerHTML = `${header(book.title, { back: "#/", sub: book.author ? esc(book.author) : "" })}
     <main class="wrap">
       ${takeFlash()}
       ${activeHere ? activeBanner([book]) : ""}
       <section class="progress">
-        <div class="where"><b>${esc(pos(book, cur))}</b>${book.total ? `<span>of ${book.total} ${u.many} · ${p}%</span>` : ""}</div>
+        <div class="where"><b>${esc(pos(book, cur))}</b>${book.total && !isPercent(book) ? `<span>of ${book.total} ${u.many} · ${p}%</span>` : ""}</div>
         ${p !== null ? `<div class="bar big"><b style="width:${p}%"></b></div>` : ""}
-        <p class="muted">${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${read} ${read === 1 ? u.one : u.many} read${minutes ? ` · ${formatMinutes(minutes)}` : ""}</p>
+        <p class="muted">${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} · ${esc(u.amount(read))} read${minutes ? ` · ${formatMinutes(minutes)}` : ""}</p>
       </section>
+      ${stopBoxHTML(stop)}
 
       <div class="actions">
         ${active ? "" : `<a class="btn primary" href="#/start/${esc(book.id)}">Start reading</a>`}
         <a class="btn" href="#/log/${esc(book.id)}">Log a past session</a>
-        ${link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open book</a>` : ""}
+        ${link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open ${isPercent(book) ? "article" : "book"}</a>` : ""}
         <a class="btn" href="#/book/${esc(book.id)}/edit">Edit book</a>
       </div>
 
@@ -644,9 +688,10 @@ async function bookView(id) {
             <b>${esc(formatDate(s.date))}</b>
             <span>${[formatTime(s.startTime), formatMinutes(s.minutes)].filter(Boolean).map(esc).join(" · ")}</span>
           </div>
-          <div class="range">${esc(pos(book, s.from))} → ${esc(pos(book, s.to))} <em>+${Math.max(0, s.to - s.from)}</em></div>
+          <div class="range">${esc(pos(book, s.from))} → ${esc(pos(book, s.to))} <em>+${Math.max(0, s.to - s.from)}${isPercent(book) ? "%" : ""}</em></div>
           ${notesListHTML(s.notes, book, sessionStart(s))}
           ${s.note ? `<p class="final">${esc(s.note)}</p>` : ""}
+          ${stopLineHTML(stopOf(s, book))}
           <a class="edit" href="#/session/${esc(s.id)}">Edit</a>
         </article>`).join("") : `<p class="muted">No sessions yet. Tap "Start reading" when you sit down with the book.</p>`}
     </main>`;
@@ -671,12 +716,14 @@ async function bookForm(id) {
             <select name="unit">
               <option value="page" ${v.unit === "page" ? "selected" : ""}>Pages</option>
               <option value="paragraph" ${v.unit === "paragraph" ? "selected" : ""}>Paragraphs</option>
+              <option value="percent" ${v.unit === "percent" ? "selected" : ""}>Percent (articles)</option>
             </select>
           </label>
-          <label><span>Total <small>optional</small></span><input name="total" type="number" inputmode="numeric" min="1" value="${esc(v.total ?? "")}"></label>
+          <label id="totalField"><span>Total <small>optional</small></span><input name="total" type="number" inputmode="numeric" min="1" value="${esc(isPercent(v) ? "" : v.total ?? "")}"></label>
         </div>
+        <p class="hint" id="percentHint" hidden>For articles and web pages without page numbers: you log how far you got, from 0% to 100%.</p>
         <label><span>Link <small>optional</small></span><input name="link" type="url" inputmode="url" placeholder="https://…" value="${esc(v.link)}">
-          <span class="hint">For an e-book or web page. Leave it empty for a physical book.</span></label>
+          <span class="hint">For an e-book, article or web page. With a link, "Where I stopped" can take you back to the exact sentence. Leave it empty for a physical book.</span></label>
         <p class="error" id="err" role="alert"></p>
         <button class="btn primary" type="submit">${book ? "Save changes" : "Add book"}</button>
         ${book ? `<button class="btn danger" type="button" id="del">Delete book</button>` : ""}
@@ -686,11 +733,19 @@ async function bookForm(id) {
   const form = document.getElementById("f");
   const err = document.getElementById("err");
   if (!book) form.title.focus();
+  const syncUnit = () => {
+    const pct = form.unit.value === "percent";
+    document.getElementById("totalField").hidden = pct;
+    document.getElementById("percentHint").hidden = !pct;
+  };
+  form.unit.addEventListener("change", syncUnit);
+  syncUnit();
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const title = form.title.value.trim();
-    const total = wholeNumber(form.total.value);
+    const pct = form.unit.value === "percent";
+    const total = pct ? 100 : wholeNumber(form.total.value);
     const link = safeLink(form.link.value);
     if (!title) return (err.textContent = "Please give the book a title.");
     if (Number.isNaN(total) || total === 0) return (err.textContent = "The total should be a whole number above zero, or left empty.");
@@ -767,6 +822,7 @@ async function sessionForm(sessionId, bookIdFromRoute) {
         <label><span>${editing && session.notes?.length ? "Final thoughts" : "What did you think?"} <small>optional</small></span>
           <textarea name="note" rows="5" placeholder="An idea that stayed with you, a passage worth remembering, a question">${esc(v.note)}</textarea>
         </label>
+        ${stopFieldHTML(books.find((b) => b.id === bookId), stopFieldValue(session))}
         <p class="error" id="err" role="alert"></p>
         <button class="btn primary" type="submit">${editing ? "Save changes" : "Save session"}</button>
         <a class="btn" href="${back}">Cancel</a>
@@ -793,8 +849,8 @@ async function sessionForm(sessionId, bookIdFromRoute) {
   const bookById = (id) => books.find((b) => b.id === id);
   const applyUnit = () => {
     const u = unitOf(bookById(form.book.value));
-    document.querySelector('[data-unit="from"]').textContent = `From ${u.one}`;
-    document.querySelector('[data-unit="to"]').textContent = `To ${u.one}`;
+    document.querySelector('[data-unit="from"]').textContent = `From ${u.label}`;
+    document.querySelector('[data-unit="to"]').textContent = `To ${u.label}`;
   };
   applyUnit();
 
@@ -817,7 +873,7 @@ async function sessionForm(sessionId, bookIdFromRoute) {
     if (from === null || Number.isNaN(from)) return (err.textContent = `Please enter the ${u.one} you started at.`);
     if (to === null || Number.isNaN(to)) return (err.textContent = `Please enter the ${u.one} you stopped at.`);
     if (to < from) return (err.textContent = `The ending ${u.one} (${to}) can't be less than the start ${u.one} (${from}).`);
-    if (book.total && to > book.total) return (err.textContent = `This book has ${book.total} ${u.many}.`);
+    if (book.total && to > book.total) return (err.textContent = tooFar(book));
     if (Number.isNaN(minutes)) return (err.textContent = "Minutes should be a whole number, or left empty.");
 
     await db.saveSession({
@@ -830,6 +886,7 @@ async function sessionForm(sessionId, bookIdFromRoute) {
       to,
       note: form.note.value.trim(),
       notes: notesInOrder(notes),
+      ...stopFields(form.stop.value),
       ...(session?.startedAt ? { startedAt: session.startedAt } : {}),
       createdAt: session?.createdAt || Date.now(),
     });

@@ -25,6 +25,7 @@
 }
 
 * { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -183,3 +184,16 @@ textarea { resize: vertical; min-height: 120px; }
 .notes .editing textarea { min-height: 80px; }
 .notes .editing .two { grid-template-columns: minmax(0, 1fr) 120px; }
 .notes .editing small { font-weight: 400; color: var(--muted); }
+
+/* Where I stopped */
+.stop {
+  display: grid; gap: 8px; margin-top: 20px; padding: 14px 16px;
+  border-radius: 14px; background: var(--card); border: 1px solid var(--line);
+}
+.stop .k { font-size: 14px; font-weight: 600; color: var(--muted); }
+.stop q, .stopline q { font-family: Georgia, "Times New Roman", serif; font-style: italic; overflow-wrap: anywhere; }
+.stop q { font-size: 18px; line-height: 1.45; }
+.stop .btn { justify-self: start; }
+.stopline { margin: 10px 0 0; font-size: 15px; color: var(--muted); }
+.stopline q { color: var(--ink); }
+.stopline a { font-weight: 600; white-space: nowrap; }

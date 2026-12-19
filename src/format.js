@@ -32,13 +32,22 @@ export const formatMinutes = (min) => {
   return m ? `${h} h ${m} min` : `${h} h`;
 };
 
+const counted = (one, many) => (n) => `${n} ${n === 1 ? one : many}`;
+
+// label: used in field names ("Start page"); amount(n): "12 pages", "12%".
 export const UNITS = {
-  page: { prefix: "p. ", one: "page", many: "pages" },
-  paragraph: { prefix: "§", one: "paragraph", many: "paragraphs" },
+  page: { prefix: "p. ", suffix: "", one: "page", many: "pages", label: "page", Label: "Page", amount: counted("page", "pages") },
+  paragraph: { prefix: "§", suffix: "", one: "paragraph", many: "paragraphs", label: "paragraph", Label: "Paragraph", amount: counted("paragraph", "paragraphs") },
+  percent: { prefix: "", suffix: "%", one: "position", many: "percent", label: "position (%)", Label: "Position (%)", amount: (n) => `${n}%` },
 };
 
 export const unitOf = (book) => UNITS[book?.unit] || UNITS.page;
-export const pos = (book, n) => unitOf(book).prefix + n;
+export const pos = (book, n) => unitOf(book).prefix + n + unitOf(book).suffix;
+export const isPercent = (book) => book?.unit === "percent";
+
+// Message for a number past the end of the book.
+export const tooFar = (book) =>
+  isPercent(book) ? "The position can't be above 100%." : `This book has ${book.total} ${unitOf(book).many}.`;
 
 // Sessions in reading order: by date, then start time, then when they were logged.
 export const byReadingOrder = (a, b) =>
