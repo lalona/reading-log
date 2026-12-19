@@ -4,6 +4,7 @@ import {
   unitOf, pos, isPercent, tooFar, byReadingOrder, currentPosition, percent, safeLink,
 } from "./format.js";
 import { stopOf, stopFields, stopFieldValue } from "./resume.js";
+import { makeBackup, backupFileName, readBackup, mergeData } from "./backup.js";
 import { registerServiceWorker, keepDataSafe, installOffer, promptInstall, dismissInstall, onInstallChange } from "./pwa.js";
 import { addDays, dayTotals, streaks, goalStreak, weekStartDay, weekOf, monthGrid, level, sumMinutes } from "./habit.js";
 import { getActive, startActive, updateActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
@@ -23,6 +24,7 @@ const go = (hash) => {
 // #/reading           the session in progress
 // #/finish            finish the session: ending page and note
 // #/habit             streak, daily goal, week and calendar
+// #/settings          backup (export, import), delete all data
 // #/book/new          add a book
 // #/book/:id          a book and its journal
 // #/book/:id/edit     edit a book
@@ -40,6 +42,7 @@ async function route() {
     if (h === "#/reading") return await readingView();
     if (h === "#/finish") return await finishView();
     if (h === "#/habit") return await habitView();
+    if (h === "#/settings") return await settingsView();
     if (h === "#/book/new") return await bookForm();
     if ((m = h.match(/^#\/book\/([\w-]+)\/edit$/))) return await bookForm(m[1]);
     if ((m = h.match(/^#\/book\/([\w-]+)$/))) return await bookView(m[1]);
@@ -315,7 +318,8 @@ async function home() {
   }
 
   const active = getActive();
-  const goal = await db.getSetting("dailyGoal");
+  const [goal, lastBackupAt] = await Promise.all([db.getSetting("dailyGoal"), db.getSetting("lastBackupAt")]);
+  const backupDue = sessions.length >= 3 && (!lastBackupAt || Date.now() - lastBackupAt > 14 * 86400000);
   app.innerHTML = `${header("Reading Log", { sub })}
     <main class="wrap">
       ${takeFlash()}
@@ -343,6 +347,8 @@ async function home() {
         }).join("")}
       </div>
       <a class="btn" href="#/book/new">Add a book</a>
+      ${backupDue ? `<a class="backup-due" href="#/settings"><b>${lastBackupAt ? `Last backup ${esc(timeAgo(lastBackupAt))}` : "No backup yet"}</b><span>Your reading log lives only on this phone. Save a backup file ›</span></a>` : ""}
+      <p class="footer-links"><a href="#/settings">Backup &amp; settings</a></p>
     </main>`;
 
   startTick();
@@ -532,6 +538,176 @@ function showFlashAtTop() {
   const main = app.querySelector("main");
   if (main && flash) main.insertAdjacentHTML("afterbegin", takeFlash());
   window.scrollTo(0, 0);
+}
+
+// ---------- Backup & settings ----------
+
+function timeAgo(ts) {
+  const days = Math.floor((Date.now() - ts) / 86400000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 60) return `${days} days ago`;
+  return `on ${new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+}
+
+const countNotes = (sessions) => sessions.reduce((n, s) => n + (s.notes?.length || 0) + (s.note ? 1 : 0), 0);
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const summary = ({ books, sessions }) =>
+  `${plural(books.length, "book")}, ${plural(sessions.length, "session")}, ${plural(countNotes(sessions), "note")}`;
+
+async function settingsView() {
+  const [data, lastBackupAt] = await Promise.all([db.exportAll(), db.getSetting("lastBackupAt")]);
+  const active = getActive();
+  const canShareFiles = (() => {
+    try { return !!navigator.canShare?.({ files: [new File(["{}"], "x.json", { type: "application/json" })] }); } catch { return false; }
+  })();
+
+  app.innerHTML = `${header("Backup & settings", { back: "#/" })}
+    <main class="wrap">
+      ${takeFlash()}
+      <section>
+        <h2>Back up your data</h2>
+        <p>Your reading log is saved only in this browser on this phone. A backup file keeps it safe if you change phones, clear Chrome's data or uninstall the app. Save it somewhere outside the phone, like Google Drive or email.</p>
+        <div class="status-box">
+          <div><span class="k">On this phone</span><b>${esc(summary(data))}</b></div>
+          <div><span class="k">Last backup</span><b>${lastBackupAt ? esc(timeAgo(lastBackupAt)) : "Never"}</b></div>
+        </div>
+        ${active ? `<p class="hint">A reading session is running. It will be included in backups once you finish it.</p>` : ""}
+        <div class="actions">
+          ${canShareFiles ? `<button type="button" class="btn primary" id="share">Share backup…</button>` : ""}
+          <button type="button" class="btn ${canShareFiles ? "" : "primary"}" id="download">Download backup</button>
+        </div>
+        ${canShareFiles ? `<p class="hint">"Share" lets you send the file straight to Drive, email or a chat. "Download" saves it to your Downloads folder.</p>` : ""}
+        <p class="error" id="exportErr" role="alert"></p>
+      </section>
+
+      <section>
+        <h2>Restore from a backup</h2>
+        <p>Choose a backup file. You'll see what's in it before anything changes.</p>
+        <label class="file-pick btn"><input type="file" id="file" accept=".json,application/json"> Choose backup file…</label>
+        <p class="error" id="importErr" role="alert"></p>
+        <div id="preview"></div>
+      </section>
+
+      <section class="danger-zone">
+        <h2>Start over</h2>
+        <p>Deletes every book, session, note and your goal from this phone. Download a backup first if you might want them back.</p>
+        <button type="button" class="btn danger" id="wipe">Delete all data</button>
+      </section>
+
+      <p class="footer-links"><a href="https://github.com/lalona/reading-log" target="_blank" rel="noopener">Reading Log on GitHub</a></p>
+    </main>`;
+
+  // ---- Export
+  const exportErr = document.getElementById("exportErr");
+  const buildFile = async () => {
+    const now = Date.now();
+    const json = JSON.stringify(makeBackup(await db.exportAll(), now), null, 1);
+    return new File([json], backupFileName(new Date(now)), { type: "application/json" });
+  };
+  const markBackedUp = async () => {
+    await db.setSetting("lastBackupAt", Date.now());
+    flash = "Backup saved. Keep the file somewhere outside this phone.";
+    settingsView();
+  };
+  document.getElementById("download").addEventListener("click", async () => {
+    try {
+      const file = await buildFile();
+      const url = URL.createObjectURL(file);
+      const a = Object.assign(document.createElement("a"), { href: url, download: file.name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      await markBackedUp();
+    } catch (e) {
+      exportErr.textContent = "Couldn't create the backup file. Please try again.";
+    }
+  });
+  document.getElementById("share")?.addEventListener("click", async () => {
+    try {
+      const file = await buildFile();
+      await navigator.share({ files: [file], title: "Reading Log backup" });
+      await markBackedUp();
+    } catch (e) {
+      if (e?.name !== "AbortError") exportErr.textContent = "Couldn't share the file. Try \"Download backup\" instead.";
+    }
+  });
+
+  // ---- Import
+  const importErr = document.getElementById("importErr");
+  const preview = document.getElementById("preview");
+  document.getElementById("file").addEventListener("change", async (e) => {
+    importErr.textContent = "";
+    preview.innerHTML = "";
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) return (importErr.textContent = "That file is too large to be a Reading Log backup.");
+    let parsed;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch {
+      return (importErr.textContent = "This file can't be read. Choose a backup file made by Reading Log (it ends in .json).");
+    }
+    const result = readBackup(parsed);
+    if (!result.ok) return (importErr.textContent = result.error);
+    const { backup, skipped } = result;
+    const local = await db.exportAll();
+    const skippedText = skipped.books || skipped.sessions
+      ? `<p class="hint">${[skipped.books && plural(skipped.books, "book"), skipped.sessions && plural(skipped.sessions, "session")].filter(Boolean).join(" and ")} in the file ${skipped.books + skipped.sessions === 1 ? "is" : "are"} damaged and will be skipped.</p>` : "";
+
+    if (!backup.books.length) {
+      return (importErr.textContent = "This backup is empty: it has no books.");
+    }
+
+    preview.innerHTML = `<div class="status-box preview">
+        <div><span class="k">In the backup${backup.exportedAt ? ` (${esc(new Date(backup.exportedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))})` : ""}</span><b>${esc(summary(backup))}</b></div>
+        <div><span class="k">On this phone now</span><b>${esc(summary(local))}</b></div>
+      </div>
+      ${skippedText}
+      <div class="choice">
+        <button type="button" class="btn primary" id="merge">Add to what's here</button>
+        <p class="hint">Keeps everything on this phone and adds what's missing from the backup. If something is in both, the most recently changed version is kept.</p>
+      </div>
+      <div class="choice">
+        <button type="button" class="btn danger" id="replace">Replace everything on this phone</button>
+        <p class="hint">This phone ends up exactly like the backup. Anything not in the backup is deleted.</p>
+      </div>
+      <button type="button" class="btn" id="cancelImport">Cancel</button>`;
+
+    document.getElementById("cancelImport").onclick = () => (preview.innerHTML = "");
+    document.getElementById("merge").onclick = async () => {
+      const { data: merged, counts } = mergeData(local, backup);
+      await db.importAll(merged);
+      const added = counts.booksAdded + counts.sessionsAdded, updated = counts.booksUpdated + counts.sessionsUpdated;
+      flash = added || updated
+        ? `Backup added: ${plural(counts.booksAdded, "new book")}, ${plural(counts.sessionsAdded, "new session")}${updated ? `, ${plural(updated, "item")} updated` : ""}.`
+        : "Nothing new: everything in the backup was already on this phone.";
+      settingsView();
+    };
+    document.getElementById("replace").onclick = async () => {
+      if (local.books.length || local.sessions.length) {
+        if (!confirm(`Replace everything? The ${summary(local)} on this phone will be deleted and replaced by the backup. This can't be undone.`)) return;
+      }
+      const running = getActive();
+      if (running && !backup.books.some((b) => b.id === running.bookId)) clearActive();
+      await db.importAll(backup, { replace: true });
+      flash = `Restored from backup: ${summary(backup)}.`;
+      settingsView();
+    };
+  });
+
+  // ---- Delete all
+  document.getElementById("wipe").addEventListener("click", async () => {
+    const total = data.books.length + data.sessions.length;
+    if (!confirm(total ? `Delete all data? This removes ${summary(data)} from this phone.` : "Delete all data?")) return;
+    if (total && !confirm("Are you sure? This can't be undone unless you have a backup file.")) return;
+    await db.deleteEverything();
+    clearActive();
+    flash = "All data deleted.";
+    go("#/");
+  });
 }
 
 // ---------- Start a session ----------

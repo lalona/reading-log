@@ -22,7 +22,7 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
    **Log a past session**: a form for reading you already did
 3. **Book**: progress, plus every session and its note, which becomes your journal for that book
 4. **Habit**: your streak (any session counts; it stays alive until today ends), today's minutes against a daily goal, this week's minutes by day, a monthly calendar shaded by minutes (tap a day to see its sessions) and all-time totals
-5. **Settings**: export and import a backup file
+5. **Backup & settings**: download or share a backup file, restore one (add to what's here, or replace everything) after a preview, delete all data. The home screen reminds you if you haven't backed up in 14 days.
 
 ## Continue reading where you stopped
 
@@ -44,7 +44,8 @@ When you finish a session you can paste the last sentence you read into **Where 
 - [x] **Step 2:** books, session logging, and the start → reading → finish flow
 - [x] **Step 3:** habit tracking: streak, daily goal, this week, monthly calendar
 - [x] **Step 4:** installable app with icon, works offline
-- [ ] **Step 5:** backup export and import
+- [x] **Step 5:** backup: download or share a file, restore (merge or replace), delete all data
+- [ ] **Step 6:** documentation so a new chat, agent or developer can pick up the project and make changes safely
 - [ ] **Later:** sync between devices, daily reminders
 
 ## Install it on your phone
@@ -71,4 +72,5 @@ The calculation tests run with Node (no install needed):
 ```sh
 node tests/habit.test.mjs
 node tests/resume.test.mjs
+node tests/backup.test.mjs
 ```

@@ -104,3 +104,35 @@ export const getSetting = async (key, fallback = null) => {
 
 export const setSetting = (key, value) =>
   run("settings", "readwrite", (tx) => req(tx.objectStore("settings").put({ key, value })));
+
+// ---------- Backup ----------
+
+export const getAllSettings = () =>
+  run("settings", "readonly", (tx) => req(tx.objectStore("settings").getAll()));
+
+export async function exportAll() {
+  const [books, sessions, settings] = await Promise.all([getBooks(), getSessions(), getAllSettings()]);
+  return { books, sessions, settings: settings.filter((s) => s.key !== "lastBackupAt") };
+}
+
+// Writes records exactly as given (keeps their updatedAt). With replace, everything
+// on the device is cleared first. One transaction: all of it is saved, or none.
+export const importAll = ({ books, sessions, settings }, { replace = false } = {}) =>
+  run(["books", "sessions", "settings"], "readwrite", (tx) => {
+    const b = tx.objectStore("books"), s = tx.objectStore("sessions"), st = tx.objectStore("settings");
+    if (replace) {
+      b.clear();
+      s.clear();
+      st.delete("dailyGoal"); // the record of the last backup is kept
+    }
+    books.forEach((x) => b.put(x));
+    sessions.forEach((x) => s.put(x));
+    settings.forEach((x) => st.put(x));
+  });
+
+export const deleteEverything = () =>
+  run(["books", "sessions", "settings"], "readwrite", (tx) => {
+    tx.objectStore("books").clear();
+    tx.objectStore("sessions").clear();
+    tx.objectStore("settings").clear();
+  });
