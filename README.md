@@ -33,7 +33,7 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
 ## Roadmap
 
 - [x] **Step 1:** repo, GitHub Pages, a first page live
-- [ ] **Step 2:** books and session logging
+- [x] **Step 2:** books and session logging, with a reading timer
 - [ ] **Step 3:** habit tracking: minutes, streak, calendar, daily goal
 - [ ] **Step 4:** PWA: install to home screen, offline
 - [ ] **Step 5:** backup export and import

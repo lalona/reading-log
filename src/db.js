@@ -1,0 +1,86 @@
+// Data layer: everything is stored on this device with IndexedDB.
+//
+// books:    { id, title, author, unit: "page" | "paragraph", total, link, createdAt, updatedAt }
+// sessions: { id, bookId, date: "YYYY-MM-DD", startTime: "HH:MM", minutes,
+//             from, to, note, createdAt, updatedAt }
+
+const DB_NAME = "reading-log";
+const DB_VERSION = 1;
+
+let opening = null;
+
+function open() {
+  if (opening) return opening;
+  opening = new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("books")) {
+        db.createObjectStore("books", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("sessions")) {
+        const sessions = db.createObjectStore("sessions", { keyPath: "id" });
+        sessions.createIndex("bookId", "bookId");
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return opening;
+}
+
+function req(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+// Runs fn inside a transaction and resolves once the transaction has committed.
+async function run(stores, mode, fn) {
+  const db = await open();
+  const tx = db.transaction(stores, mode);
+  const done = new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  const [result] = await Promise.all([fn(tx), done]);
+  return result;
+}
+
+export const newId = () =>
+  (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+export const getBooks = () =>
+  run("books", "readonly", (tx) => req(tx.objectStore("books").getAll()));
+
+export const getBook = (id) =>
+  run("books", "readonly", (tx) => req(tx.objectStore("books").get(id)));
+
+export const saveBook = (book) =>
+  run("books", "readwrite", (tx) => req(tx.objectStore("books").put({ ...book, updatedAt: Date.now() })));
+
+// Deletes a book and every session logged for it.
+export const deleteBook = (id) =>
+  run(["books", "sessions"], "readwrite", async (tx) => {
+    tx.objectStore("books").delete(id);
+    const sessions = tx.objectStore("sessions");
+    const keys = await req(sessions.index("bookId").getAllKeys(id));
+    keys.forEach((key) => sessions.delete(key));
+  });
+
+export const getSessions = () =>
+  run("sessions", "readonly", (tx) => req(tx.objectStore("sessions").getAll()));
+
+export const getSessionsForBook = (bookId) =>
+  run("sessions", "readonly", (tx) => req(tx.objectStore("sessions").index("bookId").getAll(bookId)));
+
+export const getSession = (id) =>
+  run("sessions", "readonly", (tx) => req(tx.objectStore("sessions").get(id)));
+
+export const saveSession = (session) =>
+  run("sessions", "readwrite", (tx) => req(tx.objectStore("sessions").put({ ...session, updatedAt: Date.now() })));
+
+export const deleteSession = (id) =>
+  run("sessions", "readwrite", (tx) => req(tx.objectStore("sessions").delete(id)));
