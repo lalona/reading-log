@@ -130,3 +130,26 @@ textarea { resize: vertical; min-height: 120px; }
 
 .empty-state { margin-top: 28px; }
 .empty-state p { color: var(--muted); max-width: 34em; }
+
+/* Messages */
+.flash {
+  margin: 22px 0 0; padding: 12px 14px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--gold); font-weight: 600;
+}
+.notice { margin-top: 22px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.notice h2 { margin-top: 0; }
+.intro { margin: 22px 0 0; }
+.summary { margin: 22px 0 0; }
+.center { text-align: center; }
+
+/* Session in progress */
+.clock { margin: 36px 0 8px; text-align: center; }
+.clock span { color: var(--muted); font-weight: 600; }
+.clock b {
+  display: block; margin: 6px 0;
+  font: 700 clamp(64px, 20vw, 96px)/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.actions.stack { flex-direction: column; }
+.actions.stack .btn { flex: none; width: 100%; }
+.btn.big { min-height: 60px; font-size: 19px; }

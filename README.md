@@ -17,8 +17,9 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
 
 ## Screens
 
-1. **Home**: streak, minutes this week, a "Log session" button, the books you're reading
-2. **Log session**: the form, plus an optional start/stop timer
+1. **Home**: a "Start reading" button, the session in progress, the books you're reading
+2. **Start → Reading → Finish**: pick a book and confirm the start page (it fills in from where you left off), read with a running clock, then enter the ending page and an optional note. You can cancel at any point without saving.
+   **Log a past session**: a form for reading you already did
 3. **Book**: progress, plus every session and its note, which becomes your journal for that book
 4. **Habit**: calendar of reading days, streak, daily goal in minutes
 5. **Settings**: export and import a backup file
@@ -33,7 +34,7 @@ Current page, pages read, streak and weekly minutes are calculated from the sess
 ## Roadmap
 
 - [x] **Step 1:** repo, GitHub Pages, a first page live
-- [x] **Step 2:** books and session logging, with a reading timer
+- [x] **Step 2:** books, session logging, and the start → reading → finish flow
 - [ ] **Step 3:** habit tracking: minutes, streak, calendar, daily goal
 - [ ] **Step 4:** PWA: install to home screen, offline
 - [ ] **Step 5:** backup export and import

@@ -3,10 +3,11 @@ import {
   esc, todayISO, nowTime, formatDate, formatTime, formatMinutes,
   unitOf, pos, byReadingOrder, currentPosition, percent, safeLink,
 } from "./format.js";
-import { getTimer, startTimer, clearTimer, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
+import { getActive, startActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
 
 const app = document.getElementById("app");
 let tick = null;
+let flash = ""; // one-time message shown on the next screen
 
 const go = (hash) => {
   if (location.hash === hash) route();
@@ -15,10 +16,13 @@ const go = (hash) => {
 
 // ---------- Routing ----------
 // #/                  home
+// #/start[/:bookId]   start a reading session
+// #/reading           the session in progress
+// #/finish            finish the session: ending page and note
 // #/book/new          add a book
 // #/book/:id          a book and its journal
 // #/book/:id/edit     edit a book
-// #/log[/:bookId]     log a new session
+// #/log[/:bookId]     log a past session by hand
 // #/session/:id       edit a session
 
 async function route() {
@@ -28,7 +32,10 @@ async function route() {
   const h = location.hash || "#/";
   let m;
   try {
-    if ((m = h.match(/^#\/book\/new$/))) return await bookForm();
+    if ((m = h.match(/^#\/start(?:\/([\w-]+))?$/))) return await startView(m[1]);
+    if (h === "#/reading") return await readingView();
+    if (h === "#/finish") return await finishView();
+    if (h === "#/book/new") return await bookForm();
     if ((m = h.match(/^#\/book\/([\w-]+)\/edit$/))) return await bookForm(m[1]);
     if ((m = h.match(/^#\/book\/([\w-]+)$/))) return await bookView(m[1]);
     if ((m = h.match(/^#\/log(?:\/([\w-]+))?$/))) return await sessionForm(null, m[1]);
@@ -53,23 +60,29 @@ function header(title, { back, sub } = {}) {
   </div></header>`;
 }
 
-function timerBanner(books) {
-  const t = getTimer();
-  if (!t) return "";
-  const book = books.find((b) => b.id === t.bookId);
-  return `<a class="timer-banner" href="#/log${t.bookId ? "/" + esc(t.bookId) : ""}">
-    <span>Reading${book ? ` <i>${esc(book.title)}</i>` : ""}</span>
-    <b data-elapsed>${formatElapsed(elapsedMs(t))}</b>
-    <span class="go">Stop and log ›</span>
+function takeFlash() {
+  const msg = flash;
+  flash = "";
+  return msg ? `<p class="flash" role="status">${esc(msg)}</p>` : "";
+}
+
+function activeBanner(books) {
+  const a = getActive();
+  if (!a) return "";
+  const book = books.find((b) => b.id === a.bookId);
+  return `<a class="timer-banner" href="#/reading">
+    <span>Reading${book ? ` <i>${esc(book.title)}</i>` : ""}${book && a.startPage != null ? ` · from ${esc(pos(book, a.startPage))}` : ""}</span>
+    <b data-elapsed>${formatElapsed(elapsedMs(a))}</b>
+    <span class="go">Finish session ›</span>
   </a>`;
 }
 
 function startTick() {
   clearInterval(tick);
-  const t = getTimer();
-  if (!t) return;
+  const a = getActive();
+  if (!a) return;
   const update = () =>
-    document.querySelectorAll("[data-elapsed]").forEach((el) => (el.textContent = formatElapsed(elapsedMs(t))));
+    document.querySelectorAll("[data-elapsed]").forEach((el) => (el.textContent = formatElapsed(elapsedMs(a))));
   update();
   tick = setInterval(update, 1000);
 }
@@ -82,18 +95,31 @@ function progressText(book, n) {
   return book.total ? `${pos(book, n)} of ${book.total} · ${p}%` : pos(book, n);
 }
 
+// Reads a whole, non-negative number from a field: null if empty, NaN if invalid.
+function wholeNumber(value) {
+  const v = String(value ?? "").trim();
+  if (v === "") return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : NaN;
+}
+
+// Books sorted with the most recently read first.
+function booksByRecent(books, sessions) {
+  const last = {};
+  for (const s of sessions) {
+    const key = s.date + (s.startTime || "");
+    if (!last[s.bookId] || key > last[s.bookId]) last[s.bookId] = key;
+  }
+  return [...books].sort((a, b) =>
+    (last[b.id] || "").localeCompare(last[a.id] || "") || (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
 // ---------- Home ----------
 
 async function home() {
   const [books, sessions] = await Promise.all([db.getBooks(), db.getSessions()]);
   const grouped = groupByBook(sessions);
-
-  const rows = books
-    .map((b) => {
-      const s = (grouped[b.id] || []).sort(byReadingOrder);
-      return { b, count: s.length, cur: currentPosition(s), last: s.at(-1) || null };
-    })
-    .sort((x, y) => (y.last?.date || "").localeCompare(x.last?.date || "") || (y.b.updatedAt || 0) - (x.b.updatedAt || 0));
+  const sorted = booksByRecent(books, sessions);
 
   const sub = sessions.length
     ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} logged`
@@ -102,33 +128,38 @@ async function home() {
   if (!books.length) {
     app.innerHTML = `${header("Reading Log", { sub })}
       <main class="wrap">
+        ${takeFlash()}
         <section class="empty-state">
           <h2>Start with a book</h2>
-          <p>Add the book you're reading. Then log each session: from which page to which page, when, for how long, and what you thought.</p>
+          <p>Add the book you're reading. Then start a session when you sit down to read, and finish it with the page you reached and what you thought.</p>
           <a class="btn primary" href="#/book/new">Add a book</a>
         </section>
       </main>`;
     return;
   }
 
-  const running = getTimer();
+  const active = getActive();
   app.innerHTML = `${header("Reading Log", { sub })}
     <main class="wrap">
-      ${timerBanner(books)}
+      ${takeFlash()}
+      ${activeBanner(books)}
       <div class="actions">
-        <a class="btn primary" href="#/log">Log a session</a>
-        ${running ? "" : `<button type="button" class="btn" id="start">Start reading timer</button>`}
+        ${active ? "" : `<a class="btn primary" href="#/start">Start reading</a>`}
+        <a class="btn" href="#/log">Log a past session</a>
       </div>
 
       <h2>Your books</h2>
       <div class="cards">
-        ${rows.map(({ b, count, cur, last }) => {
+        ${sorted.map((b) => {
+          const s = (grouped[b.id] || []).sort(byReadingOrder);
+          const cur = currentPosition(s);
+          const last = s.at(-1);
           const p = percent(cur, b.total);
           return `<a class="card" href="#/book/${esc(b.id)}">
             <span class="t">${esc(b.title)}</span>
             ${b.author ? `<span class="a">${esc(b.author)}</span>` : ""}
             ${p !== null ? `<span class="bar"><b style="width:${p}%"></b></span>` : ""}
-            <span class="m">${esc(progressText(b, cur))} · ${count} ${count === 1 ? "session" : "sessions"}${last ? ` · last read ${esc(formatDate(last.date))}` : ""}</span>
+            <span class="m">${esc(progressText(b, cur))} · ${s.length} ${s.length === 1 ? "session" : "sessions"}${last ? ` · last read ${esc(formatDate(last.date))}` : ""}</span>
           </a>`;
         }).join("")}
       </div>
@@ -136,9 +167,240 @@ async function home() {
     </main>`;
 
   startTick();
-  document.getElementById("start")?.addEventListener("click", () => {
-    startTimer(rows[0]?.b.id);
-    home();
+}
+
+// ---------- Start a session ----------
+
+async function startView(bookIdFromRoute) {
+  const [books, sessions] = await Promise.all([db.getBooks(), db.getSessions()]);
+  const back = bookIdFromRoute ? `#/book/${esc(bookIdFromRoute)}` : "#/";
+
+  if (!books.length) {
+    app.innerHTML = `${header("Start reading", { back: "#/" })}
+      <main class="wrap"><p>Add a book first, then you can start a session for it.</p><a class="btn primary" href="#/book/new">Add a book</a></main>`;
+    return;
+  }
+
+  // Only one session at a time.
+  const active = getActive();
+  if (active) {
+    const book = books.find((b) => b.id === active.bookId);
+    app.innerHTML = `${header("Start reading", { back })}
+      <main class="wrap">
+        <section class="notice">
+          <h2>A session is already running</h2>
+          <p>You started ${book ? `<i>${esc(book.title)}</i>` : "a session"} <b data-elapsed>${formatElapsed(elapsedMs(active))}</b> ago. Finish it or discard it before starting a new one.</p>
+          <div class="actions">
+            <a class="btn primary" href="#/reading">Go to that session</a>
+            <button type="button" class="btn danger" id="discard">Discard it</button>
+          </div>
+        </section>
+      </main>`;
+    startTick();
+    document.getElementById("discard").addEventListener("click", () => {
+      if (!confirm("Discard the running session? Nothing from it will be saved.")) return;
+      clearActive();
+      startView(bookIdFromRoute);
+    });
+    return;
+  }
+
+  const sorted = booksByRecent(books, sessions);
+  const bookId = bookIdFromRoute && books.some((b) => b.id === bookIdFromRoute) ? bookIdFromRoute : sorted[0].id;
+  const lastPageOf = (id) => currentPosition(sessions.filter((s) => s.bookId === id));
+  const hasSessions = (id) => sessions.some((s) => s.bookId === id);
+
+  app.innerHTML = `${header("Start reading", { back })}
+    <main class="wrap">
+      <form id="f" class="form" novalidate>
+        <label>Book
+          <select name="book">
+            ${sorted.map((b) => `<option value="${esc(b.id)}" ${b.id === bookId ? "selected" : ""}>${esc(b.title)}</option>`).join("")}
+          </select>
+        </label>
+        <label><span data-unit="start">Start page</span>
+          <input name="start" type="number" inputmode="numeric" min="0" required>
+          <span class="hint" id="startHint"></span>
+        </label>
+        <p class="error" id="err" role="alert"></p>
+        <button class="btn primary" type="submit">Start session</button>
+        <a class="btn" href="${back}">Cancel</a>
+      </form>
+    </main>`;
+
+  const form = document.getElementById("f");
+  const err = document.getElementById("err");
+  let touched = false;
+
+  const fill = () => {
+    const book = books.find((b) => b.id === form.book.value);
+    const u = unitOf(book);
+    document.querySelector('[data-unit="start"]').textContent = `Start ${u.one}`;
+    const last = lastPageOf(book.id);
+    if (!touched) form.start.value = last;
+    document.getElementById("startHint").textContent = hasSessions(book.id)
+      ? `You left off at ${pos(book, last)}. Change it if you're starting somewhere else.`
+      : `No sessions yet. 0 means you're starting from the beginning.`;
+    form.start.max = book.total || "";
+  };
+  fill();
+
+  form.start.addEventListener("input", () => (touched = true));
+  form.book.addEventListener("change", () => { touched = false; err.textContent = ""; fill(); });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const book = books.find((b) => b.id === form.book.value);
+    const u = unitOf(book);
+    const start = wholeNumber(form.start.value);
+    if (start === null || Number.isNaN(start)) return (err.textContent = `Please enter the ${u.one} you're starting at (a whole number, 0 or more).`);
+    if (book.total && start > book.total) return (err.textContent = `This book has ${book.total} ${u.many}.`);
+    if (book.total && start === book.total) return (err.textContent = `You're already at the last ${u.one}. Edit the book's total if it's wrong.`);
+    startActive({ bookId: book.id, startPage: start });
+    go("#/reading");
+  });
+}
+
+// ---------- Session in progress ----------
+
+async function loadActive() {
+  const active = getActive();
+  if (!active) return { active: null, book: null };
+  const book = active.bookId ? await db.getBook(active.bookId) : null;
+  if (!book) {
+    clearActive();
+    flash = "The book for that session was deleted, so the session was discarded.";
+    return { active: null, book: null };
+  }
+  // A timer from an earlier version has no start page yet: use where the book was left off.
+  if (active.startPage == null) {
+    active.startPage = currentPosition(await db.getSessionsForBook(book.id));
+  }
+  return { active, book };
+}
+
+async function readingView() {
+  const { active, book } = await loadActive();
+  if (!active) return go("#/");
+  const started = new Date(active.startedAt);
+
+  app.innerHTML = `${header(book.title, { back: "#/", sub: book.author ? esc(book.author) : "" })}
+    <main class="wrap">
+      <section class="clock">
+        <span>Reading for</span>
+        <b data-elapsed>${formatElapsed(elapsedMs(active))}</b>
+        <p class="muted">Started ${esc(formatTime(nowTime(started)))}${todayISO(started) !== todayISO() ? ` on ${esc(formatDate(todayISO(started)))}` : ""} at ${esc(pos(book, active.startPage))}</p>
+      </section>
+      <div class="actions stack">
+        <a class="btn primary big" href="#/finish">Finish session</a>
+        <button type="button" class="btn danger" id="cancel">Cancel session</button>
+      </div>
+      <p class="hint center">You can close the app. The clock keeps counting until you finish.</p>
+    </main>`;
+
+  startTick();
+  document.getElementById("cancel").addEventListener("click", () => {
+    if (!confirm("Cancel this session? Nothing from it will be saved.")) return;
+    clearActive();
+    flash = "Session canceled. Nothing was saved.";
+    go(`#/book/${book.id}`);
+  });
+}
+
+async function finishView() {
+  const { active, book } = await loadActive();
+  if (!active) return go("#/");
+  const u = unitOf(book);
+  const started = new Date(active.startedAt);
+
+  app.innerHTML = `${header("Finish session", { back: "#/reading", sub: esc(book.title) })}
+    <main class="wrap">
+      <p class="muted summary">Reading for <b data-elapsed>${formatElapsed(elapsedMs(active))}</b>, started at ${esc(pos(book, active.startPage))}.</p>
+      <form id="f" class="form" novalidate>
+        <div class="two">
+          <label>Start ${u.one}<input name="start" type="number" inputmode="numeric" min="0" required value="${esc(active.startPage)}"></label>
+          <label>Ending ${u.one}<input name="end" type="number" inputmode="numeric" min="${esc(active.startPage)}" ${book.total ? `max="${book.total}"` : ""} required></label>
+        </div>
+        <p class="hint" id="count"></p>
+        <label><span>Minutes read <small>you can adjust it</small></span>
+          <input name="minutes" type="number" inputmode="numeric" min="0" value="${elapsedMinutes(active)}"></label>
+        <label><span>What did you think? <small>optional</small></span>
+          <textarea name="note" rows="5" placeholder="An idea that stayed with you, a passage worth remembering, a question"></textarea></label>
+        <p class="error" id="err" role="alert"></p>
+        <button class="btn primary" type="submit" id="save">Save session</button>
+        <a class="btn" href="#/reading">Back to reading</a>
+        <button class="btn danger" type="button" id="discard">Discard session</button>
+      </form>
+    </main>`;
+
+  startTick();
+  const form = document.getElementById("f");
+  const err = document.getElementById("err");
+  const count = document.getElementById("count");
+  form.end.focus();
+
+  // Live check while typing.
+  const check = () => {
+    const start = wholeNumber(form.start.value), end = wholeNumber(form.end.value);
+    form.end.min = Number.isInteger(start) ? start : 0;
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return (count.textContent = "");
+    if (end < start) return (count.textContent = `The ending ${u.one} can't be before the start (${pos(book, start)}).`);
+    const n = end - start;
+    count.textContent = n === 0 ? `No new ${u.many}. You can still save a note.` : `That's ${n} ${n === 1 ? u.one : u.many}.`;
+  };
+  form.start.addEventListener("input", check);
+  form.end.addEventListener("input", check);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const start = wholeNumber(form.start.value);
+    const end = wholeNumber(form.end.value);
+    const minutes = wholeNumber(form.minutes.value);
+
+    if (start === null || Number.isNaN(start)) return (err.textContent = `Please enter the ${u.one} you started at.`);
+    if (end === null) { err.textContent = `Please enter the ${u.one} you stopped at.`; return form.end.focus(); }
+    if (Number.isNaN(end)) return (err.textContent = `The ending ${u.one} should be a whole number.`);
+    if (end < start) { err.textContent = `The ending ${u.one} (${end}) can't be less than the start ${u.one} (${start}).`; return form.end.focus(); }
+    if (book.total && end > book.total) return (err.textContent = `This book has ${book.total} ${u.many}. Edit the book if the total is wrong.`);
+    if (Number.isNaN(minutes)) return (err.textContent = "Minutes should be a whole number, or left empty.");
+
+    document.getElementById("save").disabled = true;
+    try {
+      // Still running? (Another tab could have finished or canceled it.)
+      const still = getActive();
+      if (!still || still.startedAt !== active.startedAt) {
+        flash = "That session was already finished or canceled.";
+        return go(`#/book/${book.id}`);
+      }
+      await db.saveSession({
+        id: db.newId(),
+        bookId: book.id,
+        date: todayISO(started),
+        startTime: nowTime(started),
+        minutes,
+        from: start,
+        to: end,
+        note: form.note.value.trim(),
+        createdAt: Date.now(),
+      });
+      await db.saveBook(book); // marks the book as recently updated
+      clearActive();
+      const done = book.total && end >= book.total;
+      flash = done ? `Saved. You finished ${book.title}!` : `Saved. You're now at ${pos(book, end)}.`;
+      go(`#/book/${book.id}`);
+    } catch (e2) {
+      console.error(e2);
+      document.getElementById("save").disabled = false;
+      err.textContent = "Couldn't save the session. Please try again. Your session is still running.";
+    }
+  });
+
+  document.getElementById("discard").addEventListener("click", () => {
+    if (!confirm("Discard this session? Nothing from it will be saved.")) return;
+    clearActive();
+    flash = "Session discarded. Nothing was saved.";
+    go(`#/book/${book.id}`);
   });
 }
 
@@ -155,9 +417,13 @@ async function bookView(id) {
   const read = sessions.reduce((sum, s) => sum + Math.max(0, s.to - s.from), 0);
   const link = safeLink(book.link);
   const journal = [...sessions].reverse();
+  const active = getActive();
+  const activeHere = active && active.bookId === book.id;
 
   app.innerHTML = `${header(book.title, { back: "#/", sub: book.author ? esc(book.author) : "" })}
     <main class="wrap">
+      ${takeFlash()}
+      ${activeHere ? activeBanner([book]) : ""}
       <section class="progress">
         <div class="where"><b>${esc(pos(book, cur))}</b>${book.total ? `<span>of ${book.total} ${u.many} · ${p}%</span>` : ""}</div>
         ${p !== null ? `<div class="bar big"><b style="width:${p}%"></b></div>` : ""}
@@ -165,7 +431,8 @@ async function bookView(id) {
       </section>
 
       <div class="actions">
-        <a class="btn primary" href="#/log/${esc(book.id)}">Log a session</a>
+        ${active ? "" : `<a class="btn primary" href="#/start/${esc(book.id)}">Start reading</a>`}
+        <a class="btn" href="#/log/${esc(book.id)}">Log a past session</a>
         ${link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open book</a>` : ""}
         <a class="btn" href="#/book/${esc(book.id)}/edit">Edit book</a>
       </div>
@@ -180,8 +447,10 @@ async function bookView(id) {
           <div class="range">${esc(pos(book, s.from))} → ${esc(pos(book, s.to))} <em>+${Math.max(0, s.to - s.from)}</em></div>
           ${s.note ? `<p>${esc(s.note)}</p>` : ""}
           <a class="edit" href="#/session/${esc(s.id)}">Edit</a>
-        </article>`).join("") : `<p class="muted">No sessions yet. Log your first one above.</p>`}
+        </article>`).join("") : `<p class="muted">No sessions yet. Tap "Start reading" when you sit down with the book.</p>`}
     </main>`;
+
+  if (activeHere) startTick();
 }
 
 // ---------- Add or edit a book ----------
@@ -215,16 +484,15 @@ async function bookForm(id) {
 
   const form = document.getElementById("f");
   const err = document.getElementById("err");
-  form.title.focus();
+  if (!book) form.title.focus();
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const title = form.title.value.trim();
-    const totalRaw = form.total.value.trim();
-    const total = totalRaw ? Math.round(Number(totalRaw)) : null;
+    const total = wholeNumber(form.total.value);
     const link = safeLink(form.link.value);
     if (!title) return (err.textContent = "Please give the book a title.");
-    if (totalRaw && !(total > 0)) return (err.textContent = "The total should be a number above zero, or left empty.");
+    if (Number.isNaN(total) || total === 0) return (err.textContent = "The total should be a whole number above zero, or left empty.");
     if (link === null) return (err.textContent = "The link should be a web address, like https://example.com/book");
 
     const saved = {
@@ -244,17 +512,19 @@ async function bookForm(id) {
     const count = (await db.getSessionsForBook(book.id)).length;
     const msg = `Delete "${book.title}"${count ? ` and its ${count} ${count === 1 ? "session" : "sessions"}` : ""}? This can't be undone.`;
     if (!confirm(msg)) return;
+    if (getActive()?.bookId === book.id) clearActive();
     await db.deleteBook(book.id);
+    flash = `Deleted "${book.title}".`;
     go("#/");
   });
 }
 
-// ---------- Log or edit a session ----------
+// ---------- Log a past session, or edit one ----------
 
 async function sessionForm(sessionId, bookIdFromRoute) {
   const [books, all] = await Promise.all([db.getBooks(), db.getSessions()]);
   if (!books.length) {
-    app.innerHTML = `${header("Log a session", { back: "#/" })}
+    app.innerHTML = `${header("Log a past session", { back: "#/" })}
       <main class="wrap"><p>Add a book first, then you can log sessions for it.</p><a class="btn primary" href="#/book/new">Add a book</a></main>`;
     return;
   }
@@ -262,46 +532,38 @@ async function sessionForm(sessionId, bookIdFromRoute) {
   if (sessionId && !session) return go("#/");
   const editing = !!session;
 
-  books.sort((a, b) => a.title.localeCompare(b.title));
-  const recent = [...all].sort(byReadingOrder).at(-1);
-  const timer = editing ? null : getTimer();
-  let bookId = session?.bookId || bookIdFromRoute || timer?.bookId || recent?.bookId || books[0].id;
-  if (!books.some((b) => b.id === bookId)) bookId = books[0].id;
+  const sorted = booksByRecent(books, all);
+  let bookId = session?.bookId || bookIdFromRoute || sorted[0].id;
+  if (!books.some((b) => b.id === bookId)) bookId = sorted[0].id;
 
   const fromFor = (id) => currentPosition(all.filter((s) => s.bookId === id && s.id !== sessionId));
-  const v = session || {
-    date: todayISO(), startTime: nowTime(), minutes: "", from: fromFor(bookId), to: "", note: "",
-  };
+  const v = session || { date: todayISO(), startTime: "", minutes: "", from: fromFor(bookId), to: "", note: "" };
   const back = editing ? `#/book/${esc(session.bookId)}` : bookIdFromRoute ? `#/book/${esc(bookIdFromRoute)}` : "#/";
 
-  app.innerHTML = `${header(editing ? "Edit session" : "Log a session", { back })}
+  app.innerHTML = `${header(editing ? "Edit session" : "Log a past session", { back })}
     <main class="wrap">
+      ${editing ? "" : `<p class="muted intro">For reading you already did. To time a session as you read, use <a href="#/start${bookIdFromRoute ? "/" + esc(bookIdFromRoute) : ""}">Start reading</a>.</p>`}
       <form id="f" class="form" novalidate>
         <label>Book
           <select name="book">
-            ${books.map((b) => `<option value="${esc(b.id)}" ${b.id === bookId ? "selected" : ""}>${esc(b.title)}</option>`).join("")}
+            ${sorted.map((b) => `<option value="${esc(b.id)}" ${b.id === bookId ? "selected" : ""}>${esc(b.title)}</option>`).join("")}
           </select>
         </label>
-
-        ${editing ? "" : `<div class="timer" id="timer"></div>`}
-
         <div class="two">
           <label>Date<input name="date" type="date" required value="${esc(v.date)}"></label>
           <label><span>Start time <small>optional</small></span><input name="startTime" type="time" value="${esc(v.startTime || "")}"></label>
         </div>
         <label><span>Minutes read <small>optional</small></span><input name="minutes" type="number" inputmode="numeric" min="0" value="${esc(v.minutes ?? "")}"></label>
-
         <div class="two">
           <label><span data-unit="from">From page</span><input name="from" type="number" inputmode="numeric" min="0" required value="${esc(v.from)}"></label>
           <label><span data-unit="to">To page</span><input name="to" type="number" inputmode="numeric" min="0" required value="${esc(v.to)}"></label>
         </div>
-
         <label><span>What did you think? <small>optional</small></span>
           <textarea name="note" rows="5" placeholder="An idea that stayed with you, a passage worth remembering, a question">${esc(v.note)}</textarea>
         </label>
-
         <p class="error" id="err" role="alert"></p>
         <button class="btn primary" type="submit">${editing ? "Save changes" : "Save session"}</button>
+        <a class="btn" href="${back}">Cancel</a>
         ${editing ? `<button class="btn danger" type="button" id="del">Delete session</button>` : ""}
       </form>
     </main>`;
@@ -324,63 +586,23 @@ async function sessionForm(sessionId, bookIdFromRoute) {
     if (!fromTouched) form.from.value = fromFor(form.book.value);
   });
 
-  // Timer (new sessions only)
-  const timerBox = document.getElementById("timer");
-  const stopTimer = () => {
-    const t = getTimer();
-    if (!t) return;
-    const started = new Date(t.startedAt);
-    form.minutes.value = elapsedMinutes(t);
-    form.date.value = todayISO(started);
-    form.startTime.value = nowTime(started);
-    clearTimer();
-    renderTimer(`Timer stopped at ${formatMinutes(Number(form.minutes.value))}. Now fill in where you stopped.`);
-    form.to.focus();
-  };
-  function renderTimer(message = "") {
-    if (!timerBox) return;
-    clearInterval(tick);
-    const t = getTimer();
-    if (t) {
-      timerBox.innerHTML = `<div class="running"><span>Reading for</span><b data-elapsed>${formatElapsed(elapsedMs(t))}</b></div>
-        <div class="row"><button type="button" class="btn primary" id="stop">Stop timer</button><button type="button" class="btn" id="cancel">Cancel</button></div>`;
-      startTick();
-      timerBox.querySelector("#stop").addEventListener("click", stopTimer);
-      timerBox.querySelector("#cancel").addEventListener("click", () => { clearTimer(); renderTimer(); });
-    } else {
-      timerBox.innerHTML = `${message ? `<p class="ok">${esc(message)}</p>` : ""}
-        <button type="button" class="btn" id="go">Start reading timer</button>
-        <span class="hint">Or just type the minutes below.</span>`;
-      timerBox.querySelector("#go").addEventListener("click", () => {
-        startTimer(form.book.value);
-        form.date.value = todayISO();
-        form.startTime.value = nowTime();
-        renderTimer();
-      });
-    }
-  }
-  renderTimer();
-
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     err.textContent = "";
-    if (!editing && getTimer() && !form.minutes.value) stopTimer();
-
     const book = bookById(form.book.value);
     const u = unitOf(book);
-    const from = Math.round(Number(form.from.value));
-    const to = Math.round(Number(form.to.value));
-    const minutesRaw = form.minutes.value.trim();
-    const minutes = minutesRaw ? Math.round(Number(minutesRaw)) : null;
+    const from = wholeNumber(form.from.value);
+    const to = wholeNumber(form.to.value);
+    const minutes = wholeNumber(form.minutes.value);
 
     if (!form.date.value) return (err.textContent = "Please choose the date you read.");
-    if (form.from.value === "" || !(from >= 0)) return (err.textContent = `Please enter the ${u.one} you started at.`);
-    if (form.to.value === "" || !(to >= 0)) return (err.textContent = `Please enter the ${u.one} you stopped at.`);
-    if (to < from) return (err.textContent = `"To" should be the same as or after "From".`);
+    if (from === null || Number.isNaN(from)) return (err.textContent = `Please enter the ${u.one} you started at.`);
+    if (to === null || Number.isNaN(to)) return (err.textContent = `Please enter the ${u.one} you stopped at.`);
+    if (to < from) return (err.textContent = `The ending ${u.one} (${to}) can't be less than the start ${u.one} (${from}).`);
     if (book.total && to > book.total) return (err.textContent = `This book has ${book.total} ${u.many}.`);
-    if (minutesRaw && !(minutes >= 0)) return (err.textContent = "Minutes should be a number, or left empty.");
+    if (Number.isNaN(minutes)) return (err.textContent = "Minutes should be a whole number, or left empty.");
 
-    const saved = {
+    await db.saveSession({
       id: session?.id || db.newId(),
       bookId: book.id,
       date: form.date.value,
@@ -390,14 +612,15 @@ async function sessionForm(sessionId, bookIdFromRoute) {
       to,
       note: form.note.value.trim(),
       createdAt: session?.createdAt || Date.now(),
-    };
-    await db.saveSession(saved);
+    });
+    flash = editing ? "Session updated." : `Saved. You're now at ${pos(book, to)}.`;
     go(`#/book/${book.id}`);
   });
 
   document.getElementById("del")?.addEventListener("click", async () => {
     if (!confirm("Delete this session? This can't be undone.")) return;
     await db.deleteSession(session.id);
+    flash = "Session deleted.";
     go(`#/book/${session.bookId}`);
   });
 }
