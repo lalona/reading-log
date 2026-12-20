@@ -8,6 +8,9 @@ import { stopOf, stopFields, stopFieldValue, opensAtTime } from "./resume.js";
 import { makeBackup, backupFileName, readBackup, mergeData } from "./backup.js";
 import { registerServiceWorker, keepDataSafe, installOffer, promptInstall, dismissInstall, onInstallChange } from "./pwa.js";
 import { addDays, dayTotals, streaks, goalStreak, weekStartDay, weekOf, monthGrid, level, sumMinutes } from "./habit.js";
+import { POS_TIME_ATTRS, POS_NUM_ATTRS, posAttrs, posValue, readPos, TIME_HELP, totalText, setPosInput, wholeNumber } from "./fields.js";
+import * as W from "./write.js";
+import { countWords } from "./writing.js";
 import { getActive, startActive, updateActive, clearActive, elapsedMs, elapsedMinutes, formatElapsed } from "./timer.js";
 
 const app = document.getElementById("app");
@@ -24,7 +27,11 @@ const go = (hash) => {
 // #/start[/:bookId]   start a reading session
 // #/reading           the session in progress
 // #/finish            finish the session: ending page and note
-// #/habit             streak, daily goal, week and calendar
+// #/habit             streak, daily goal, week and calendar (reading and writing)
+// #/write             writing: topics
+// #/topic/:id         a topic and its entries
+// #/entry/new[/:topicId], #/entry/:id   the writing editor (autosaves)
+// #/send              send a reading note to a topic
 // #/settings          backup (export, import), delete all data
 // #/book/new          add a book
 // #/book/:id          a book and its journal
@@ -36,10 +43,16 @@ async function route() {
   syncOnline();
   clearInterval(tick);
   tick = null;
-  window.scrollTo(0, 0);
   const h = location.hash || "#/";
   let m;
   try {
+    await W.flushPending(); // an open editor saves before the screen changes
+    window.scrollTo(0, 0);
+    if (h === "#/write") return await W.writeView(uiKit());
+    if ((m = h.match(/^#\/topic\/([\w-]+)$/))) return await W.topicView(uiKit(), m[1]);
+    if ((m = h.match(/^#\/entry\/new(?:\/([\w-]+))?$/))) return await W.entryView(uiKit(), null, m[1]);
+    if ((m = h.match(/^#\/entry\/([\w-]+)$/))) return await W.entryView(uiKit(), m[1]);
+    if (h === "#/send") return await W.sendView(uiKit());
     if ((m = h.match(/^#\/start(?:\/([\w-]+))?$/))) return await startView(m[1]);
     if (h === "#/reading") return await readingView();
     if (h === "#/finish") return await finishView();
@@ -95,12 +108,28 @@ function renderInstall(slot) {
 
 // ---------- Shared pieces ----------
 
-function header(title, { back, sub } = {}) {
+// tab: "read" | "write" | "habit" shows the tab bar on the three main screens.
+function header(title, { back, sub, tab } = {}) {
+  const tabs = [["read", "#/", "Read"], ["write", "#/write", "Write"], ["habit", "#/habit", "Habit"]];
   return `<header class="band"><div class="wrap">
+    ${tab ? `<nav class="tabs" aria-label="Sections">${tabs.map(([k, href, label]) =>
+      `<a href="${href}" ${k === tab ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>` : ""}
     ${back ? `<a class="back" href="${back}">‹ Back</a>` : ""}
     <h1>${esc(title)}</h1>
     ${sub ? `<p class="sub">${sub}</p>` : ""}
   </div></header>`;
+}
+
+// What the writing screens (src/write.js) get from this file.
+function uiKit() {
+  return {
+    app,
+    header,
+    go,
+    setFlash: (msg) => { flash = msg; },
+    takeFlash,
+    plural,
+  };
 }
 
 function takeFlash() {
@@ -137,33 +166,6 @@ function progressText(book, n) {
   const p = percent(n, book.total);
   if (isPercent(book)) return `${pos(book, n)} read`;
   return book.total ? `${pos(book, n)} of ${totalText(book)} · ${p}%` : pos(book, n);
-}
-
-// Position fields: numbers for pages, paragraphs and percent; "12:34" text for videos and podcasts.
-const POS_TIME_ATTRS = `type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 12:34"`;
-const POS_NUM_ATTRS = `type="number" inputmode="numeric" min="0"`;
-const posAttrs = (book) => (isTime(book) ? POS_TIME_ATTRS : POS_NUM_ATTRS);
-const posValue = (book, n) => (n === null || n === undefined || n === "" ? "" : isTime(book) ? formatClock(n) : String(n));
-const readPos = (book, value) => (isTime(book) ? parseClock(value) : wholeNumber(value));
-const TIME_HELP = "Type minutes (25) or minutes:seconds (25:30).";
-const totalText = (book) => (isTime(book) ? formatClock(book.total) : String(book.total));
-
-// Switches an existing input between number and time entry.
-function setPosInput(input, book) {
-  if (isTime(book)) {
-    input.type = "text"; input.inputMode = "decimal"; input.autocomplete = "off"; input.placeholder = "e.g. 12:34";
-    input.removeAttribute("min"); input.removeAttribute("max");
-  } else {
-    input.type = "number"; input.inputMode = "numeric"; input.placeholder = ""; input.min = "0";
-  }
-}
-
-// Reads a whole, non-negative number from a field: null if empty, NaN if invalid.
-function wholeNumber(value) {
-  const v = String(value ?? "").trim();
-  if (v === "") return null;
-  const n = Number(v);
-  return Number.isInteger(n) && n >= 0 ? n : NaN;
 }
 
 // Books sorted with the most recently read first.
@@ -205,19 +207,24 @@ function sessionStart(s) {
 }
 
 // Read-only list, used in the journal.
-function notesListHTML(notes, book, startedAt) {
+// With `sessionId`, each note gets a "To a topic" button (data-send="note").
+function notesListHTML(notes, book, startedAt, sessionId) {
   const list = notesInOrder(notes);
   if (!list.length) return "";
   return `<ul class="notes">${list.map((n) => `
     <li>
       <div class="nm">${n.page != null ? `<b>${esc(pos(book, n.page))}</b>` : ""}<span>${esc(noteMeta(n, book, startedAt))}</span></div>
       <p>${esc(n.text)}</p>
+      ${sessionId ? sendButton("note", sessionId, n.id) : ""}
     </li>`).join("")}</ul>`;
 }
 
+const sendButton = (what, sessionId, noteId = "") =>
+  `<button type="button" class="link-btn send" data-send="${what}" data-session="${esc(sessionId)}" data-note="${esc(noteId)}">To a topic ›</button>`;
+
 // Editable list: renders into `el`, edits go through read() and write(notes).
 // write() returns false if the change couldn't be saved.
-function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
+function mountNotesEditor(el, { book, startedAt, read, write, onChange, onSend }) {
   let editingId = null;
   const u = unitOf(book);
 
@@ -239,7 +246,7 @@ function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
       <li data-id="${esc(n.id)}">
         <div class="nm">${n.page != null ? `<b>${esc(pos(book, n.page))}</b>` : ""}<span>${esc(noteMeta(n, book, startedAt))}</span></div>
         <p>${esc(n.text)}</p>
-        <div class="na"><button type="button" class="btn small" data-edit>Edit</button><button type="button" class="btn small danger" data-del>Delete</button></div>
+        <div class="na"><button type="button" class="btn small" data-edit>Edit</button><button type="button" class="btn small danger" data-del>Delete</button>${onSend ? `<button type="button" class="btn small" data-send-note>To a topic</button>` : ""}</div>
       </li>`).join("")}</ul>` : "";
     if (keep) {
       el.querySelector("[data-edit-text]").value = keep.text;
@@ -253,6 +260,11 @@ function mountNotesEditor(el, { book, startedAt, read, write, onChange }) {
     const li = e.target.closest("li[data-id]");
     if (!btn || !li) return;
     const id = li.dataset.id;
+    if (btn.hasAttribute("data-send-note")) {
+      const note = read().find((n) => n.id === id);
+      if (note) onSend(note);
+      return;
+    }
     if (btn.hasAttribute("data-edit")) {
       editingId = id;
       render();
@@ -340,7 +352,7 @@ async function home() {
     : "Your reading journal and habit tracker";
 
   if (!books.length) {
-    app.innerHTML = `${header("Reading Log", { sub })}
+    app.innerHTML = `${header("Reading Log", { sub, tab: "read" })}
       <main class="wrap">
         ${takeFlash()}
         <section class="empty-state">
@@ -353,13 +365,13 @@ async function home() {
   }
 
   const active = getActive();
-  const [goal, lastBackupAt] = await Promise.all([db.getSetting("dailyGoal"), db.getSetting("lastBackupAt")]);
+  const [goal, lastBackupAt, writingDays] = await Promise.all([db.getSetting("dailyGoal"), db.getSetting("lastBackupAt"), db.getWritingDays()]);
   const backupDue = sessions.length >= 3 && (!lastBackupAt || Date.now() - lastBackupAt > 14 * 86400000);
-  app.innerHTML = `${header("Reading Log", { sub })}
+  app.innerHTML = `${header("Reading Log", { sub, tab: "read" })}
     <main class="wrap">
       ${takeFlash()}
       ${activeBanner(books)}
-      ${habitCardHTML(sessions, goal)}
+      ${habitCardHTML(sessions, goal, writingDays)}
       <div id="installSlot"></div>
       <div class="actions">
         ${active ? "" : `<a class="btn primary" href="#/start">Start a session</a>`}
@@ -396,7 +408,11 @@ async function home() {
 const weekdayShort = (iso) => new Date(iso + "T12:00").toLocaleDateString(undefined, { weekday: "short" });
 const weekdayNarrow = (iso) => new Date(iso + "T12:00").toLocaleDateString(undefined, { weekday: "narrow" });
 
-function habitCardHTML(sessions, goal) {
+// Writing days as { date: { minutes: words } }, so the reading streak helpers work on them.
+const writingDayMap = (writingDays) =>
+  Object.fromEntries(writingDays.filter((d) => d.words > 0).map((d) => [d.date, { minutes: d.words, sessions: 1 }]));
+
+function habitCardHTML(sessions, goal, writingDays = []) {
   const days = dayTotals(sessions);
   const today = todayISO();
   const { current, readToday } = streaks(days, today);
@@ -415,13 +431,23 @@ function habitCardHTML(sessions, goal) {
       ${p !== null ? `<span class="bar"><b style="width:${p}%"></b></span>` : ""}
       <span class="hc-line">${esc(line)}</span>
     </div>
+    ${writingDays.length ? (() => {
+      const w = writingDayMap(writingDays);
+      const ws = streaks(w, today);
+      const words = w[today]?.minutes || 0;
+      return `<span class="hc-write">Writing: ${ws.current}-day streak · ${words} word${words === 1 ? "" : "s"} today</span>`;
+    })() : ""}
     <span class="go">Habit ›</span>
   </a>`;
 }
 
 async function habitView() {
-  const [books, sessions, goal] = await Promise.all([db.getBooks(), db.getSessions(), db.getSetting("dailyGoal")]);
+  const [books, sessions, goal, writingDays, entries, topics] = await Promise.all([
+    db.getBooks(), db.getSessions(), db.getSetting("dailyGoal"), db.getWritingDays(), db.getEntries(), db.getTopics(),
+  ]);
   const bookById = Object.fromEntries(books.map((b) => [b.id, b]));
+  const topicById = Object.fromEntries(topics.map((t) => [t.id, t]));
+  const wdays = writingDayMap(writingDays);
   const days = dayTotals(sessions);
   const today = todayISO();
   const start = weekStartDay(navigator.language);
@@ -453,10 +479,15 @@ async function habitView() {
 
   const todayP = goal ? Math.min(100, Math.round((todayMins / goal) * 100)) : null;
   const weekDiff = weekMins - lastWeekMins;
+  const ws = streaks(wdays, today);
+  const wordsToday = wdays[today]?.minutes || 0;
+  const wordsWeek = sumMinutes(wdays, week);
+  const wordsTotal = writingDays.reduce((n, d) => n + d.words, 0);
 
-  app.innerHTML = `${header("Your reading habit", { back: "#/" })}
+  app.innerHTML = `${header("Your habit", { tab: "habit" })}
     <main class="wrap">
       <section class="streak-hero">
+        <h2 class="section-k">Reading</h2>
         <div class="big-num"><b>${current}</b><span>day${current === 1 ? "" : "s"} in a row</span></div>
         <p>${!sessions.length ? "Finish your first session to start a streak."
           : readToday ? "You've had a session today. Your streak is safe."
@@ -470,7 +501,20 @@ async function habitView() {
           <p class="muted">${todayMins >= goal ? "Goal met." : `${goal - todayMins} min to go.`}</p>` : `<p class="muted">Set a daily goal below to track it here.</p>`}
       </section>
 
-      <h2>This week</h2>
+      <section class="writing-habit">
+        <h2>Writing</h2>
+        <div class="totals">
+          <div><b>${ws.current}</b><span>day${ws.current === 1 ? "" : "s"} in a row</span></div>
+          <div><b>${wordsToday}</b><span>word${wordsToday === 1 ? "" : "s"} today</span></div>
+          <div><b>${wordsWeek}</b><span>words this week</span></div>
+          <div><b>${ws.longest}</b><span>longest streak</span></div>
+        </div>
+        <p class="hint">${wordsTotal
+          ? (ws.readToday ? "You wrote today." : ws.current ? "Write a few words today to keep your writing streak." : "Write a few words today to start a writing streak.")
+          : "Words you add in the Write tab count here. Editing or deleting never takes words away."} <a href="#/write">Write ›</a></p>
+      </section>
+
+      <h2>Reading this week</h2>
       <p class="muted">${weekMins} min · read on ${weekRead} of 7 days${lastWeekMins || weekMins ? ` · ${weekDiff === 0 ? "same as" : `${Math.abs(weekDiff)} min ${weekDiff > 0 ? "more than" : "less than"}`} last week` : ""}</p>
       <div class="week">${weekBars}</div>
       ${goal ? `<p class="hint week-key"><i class="gl-key"></i> Daily goal (${goal} min)</p>` : ""}
@@ -502,7 +546,7 @@ async function habitView() {
   const now = new Date();
   let year = now.getFullYear(), month = now.getMonth();
   let selected = null;
-  const firstSessionDate = sessions.map((s) => s.date).sort()[0];
+  const firstSessionDate = [...sessions.map((s) => s.date), ...writingDays.map((d) => d.date)].sort()[0];
 
   const renderCal = () => {
     const weeks = monthGrid(year, month, start);
@@ -520,10 +564,10 @@ async function habitView() {
       </div>
       <div class="cal-grid" role="grid">
         ${weeks[0].map((_, i) => `<span class="cal-wd">${esc(weekdayNarrow(addDays(weekOf(today, start)[0], i)))}</span>`).join("")}
-        ${weeks.flat().map((d) => d ? `<button type="button" class="cal-day l${level(days[d], goal)} ${d === today ? "today" : ""} ${d === selected ? "sel" : ""}" data-day="${d}" ${d > today ? "disabled" : ""}
-            aria-label="${esc(formatDate(d))}: ${days[d] ? `${days[d].minutes} min` : "no reading"}">${Number(d.slice(8))}</button>` : `<span></span>`).join("")}
+        ${weeks.flat().map((d) => d ? `<button type="button" class="cal-day l${level(days[d], goal)} ${wdays[d] ? "w" : ""} ${d === today ? "today" : ""} ${d === selected ? "sel" : ""}" data-day="${d}" ${d > today ? "disabled" : ""}
+            aria-label="${esc(formatDate(d))}: ${days[d] ? `${days[d].minutes} min reading` : "no reading"}${wdays[d] ? `, ${wdays[d].minutes} words written` : ""}">${Number(d.slice(8))}</button>` : `<span></span>`).join("")}
       </div>
-      <div class="legend"><span>Less</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><span>${goal ? "Goal met" : "More"}</span></div>`;
+      <div class="legend"><span>Less</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><span>${goal ? "Goal met" : "More"}</span><span class="wdot-key"><i class="wdot"></i>Writing</span></div>`;
     document.getElementById("prevM").onclick = () => { month--; if (month < 0) { month = 11; year--; } renderCal(); };
     document.getElementById("nextM").onclick = () => { month++; if (month > 11) { month = 0; year++; } renderCal(); };
   };
@@ -532,7 +576,12 @@ async function habitView() {
     const box = document.getElementById("dayDetail");
     if (!selected) return (box.innerHTML = "");
     const list = sessions.filter((s) => s.date === selected).sort(byReadingOrder);
-    box.innerHTML = `<h3>${esc(formatDate(selected))}</h3>` + (list.length
+    const written = entries.filter((e) => todayISO(new Date(e.updatedAt)) === selected || todayISO(new Date(e.createdAt)) === selected);
+    const writingHTML = wdays[selected] || written.length
+      ? `<p class="muted day-writing">${wdays[selected] ? `${wdays[selected].minutes} word${wdays[selected].minutes === 1 ? "" : "s"} written` : "Writing edited"}</p>
+         <ul class="day-list">${written.map((e) => `<li><a href="#/entry/${esc(e.id)}"><b>${esc(W.entryHeadingFor(e))}</b><span>${esc(topicById[e.topicId]?.title || "")}</span></a></li>`).join("")}</ul>`
+      : "";
+    box.innerHTML = `<h3>${esc(formatDate(selected))}</h3>` + writingHTML + (list.length
       ? `<p class="muted">${formatMinutes(days[selected].minutes) || "No minutes logged"} · ${list.length} session${list.length === 1 ? "" : "s"}</p>
          <ul class="day-list">${list.map((s) => {
            const b = bookById[s.bookId];
@@ -588,8 +637,9 @@ function timeAgo(ts) {
 
 const countNotes = (sessions) => sessions.reduce((n, s) => n + (s.notes?.length || 0) + (s.note ? 1 : 0), 0);
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const summary = ({ books, sessions }) =>
-  `${plural(books.length, "item")}, ${plural(sessions.length, "session")}, ${plural(countNotes(sessions), "note")}`;
+const summary = ({ books, sessions, topics = [], entries = [] }) =>
+  `${plural(books.length, "item")}, ${plural(sessions.length, "session")}, ${plural(countNotes(sessions), "note")}` +
+  (topics.length || entries.length ? `, ${plural(topics.length, "topic")}, ${plural(entries.length, "entry", "entries")}` : "");
 
 async function settingsView() {
   const [data, lastBackupAt] = await Promise.all([db.exportAll(), db.getSetting("lastBackupAt")]);
@@ -627,7 +677,7 @@ async function settingsView() {
 
       <section class="danger-zone">
         <h2>Start over</h2>
-        <p>Deletes everything in your library, every session, note and your goal from this phone. Download a backup first if you might want them back.</p>
+        <p>Deletes everything in your library, every session and note, all your writing and your goal from this phone. Download a backup first if you might want them back.</p>
         <button type="button" class="btn danger" id="wipe">Delete all data</button>
       </section>
 
@@ -716,9 +766,10 @@ async function settingsView() {
     document.getElementById("merge").onclick = async () => {
       const { data: merged, counts } = mergeData(local, backup);
       await db.importAll(merged);
-      const added = counts.booksAdded + counts.sessionsAdded, updated = counts.booksUpdated + counts.sessionsUpdated;
+      const added = counts.booksAdded + counts.sessionsAdded + counts.topicsAdded + counts.entriesAdded;
+      const updated = counts.booksUpdated + counts.sessionsUpdated + counts.topicsUpdated + counts.entriesUpdated;
       flash = added || updated
-        ? `Backup added: ${plural(counts.booksAdded, "new item")}, ${plural(counts.sessionsAdded, "new session")}${updated ? `, ${plural(updated, "item")} updated` : ""}.`
+        ? `Backup added: ${plural(counts.booksAdded, "new item")}, ${plural(counts.sessionsAdded, "new session")}${counts.entriesAdded || counts.topicsAdded ? `, ${plural(counts.topicsAdded, "new topic")}, ${plural(counts.entriesAdded, "new entry", "new entries")}` : ""}${updated ? `, ${plural(updated, "thing")} updated` : ""}.`
         : "Nothing new: everything in the backup was already on this phone.";
       settingsView();
     };
@@ -931,6 +982,7 @@ async function readingView() {
   const editor = mountNotesEditor(document.getElementById("noteList"), {
     book, startedAt: active.startedAt, read, write,
     onChange: (list) => (count.textContent = list.length ? `(${list.length})` : ""),
+    onSend: (note) => W.sendToTopic(W.sendPayload(book, { text: note.text, position: note.page, returnTo: "#/reading" })),
   });
 
   const qn = document.getElementById("qn");
@@ -1131,14 +1183,31 @@ async function bookView(id) {
             <span>${[formatTime(s.startTime), formatMinutes(s.minutes)].filter(Boolean).map(esc).join(" · ")}</span>
           </div>
           <div class="range">${esc(pos(book, s.from))} → ${esc(pos(book, s.to))} <em>+${esc(isTime(book) ? durationWords(Math.max(0, s.to - s.from)) : Math.max(0, s.to - s.from) + (isPercent(book) ? "%" : ""))}</em></div>
-          ${notesListHTML(s.notes, book, sessionStart(s))}
-          ${s.note ? `<p class="final">${esc(s.note)}</p>` : ""}
-          ${stopLineHTML(stopOf(s, book))}
+          ${notesListHTML(s.notes, book, sessionStart(s), s.id)}
+          ${s.note ? `<p class="final">${esc(s.note)}</p>${sendButton("final", s.id)}` : ""}
+          ${stopLineHTML(stopOf(s, book))}${!isTime(book) && (s.stopText || s.stopLink) && stopOf(s, book)?.text ? sendButton("stop", s.id) : ""}
           <a class="edit" href="#/session/${esc(s.id)}">Edit</a>
         </article>`).join("") : `<p class="muted">No sessions yet. Tap "${esc(t.start)}" when you sit down with it.</p>`}
     </main>`;
 
   if (activeHere) startTick();
+
+  // "To a topic" on notes, final thoughts and where-I-stopped quotes.
+  app.querySelector("main").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-send]");
+    if (!b) return;
+    const s = sessions.find((x) => x.id === b.dataset.session);
+    if (!s) return;
+    const returnTo = `#/book/${book.id}`;
+    if (b.dataset.send === "note") {
+      const n = (s.notes || []).find((x) => x.id === b.dataset.note);
+      if (n) W.sendToTopic(W.sendPayload(book, { text: n.text, position: n.page, returnTo }));
+    } else if (b.dataset.send === "final") {
+      W.sendToTopic(W.sendPayload(book, { text: s.note, position: s.to, returnTo }));
+    } else if (b.dataset.send === "stop") {
+      W.sendToTopic(W.sendPayload(book, { quote: stopOf(s, book).text, position: s.to, returnTo }));
+    }
+  });
 }
 
 // ---------- Add or edit an item (book, article, video, podcast) ----------

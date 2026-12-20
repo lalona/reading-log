@@ -5,7 +5,7 @@
 // slow) the last saved copy is used. Your reading data is not here: it lives in
 // IndexedDB on the device and never goes through this file.
 
-const CACHE = "reading-log-v5";
+const CACHE = "reading-log-v6";
 const TIMEOUT_MS = 3500;
 
 // The app shell, saved when the app is installed or first opened.
@@ -22,6 +22,9 @@ const SHELL = [
   "./src/habit.js",
   "./src/pwa.js",
   "./src/backup.js",
+  "./src/fields.js",
+  "./src/writing.js",
+  "./src/write.js",
   "./icons/icon.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

@@ -2,6 +2,15 @@
 
 All changes are on `main` and deploy to https://lalona.github.io/reading-log/ automatically.
 
+## Writing (2026-12-19)
+- New tabs: Read · Write · Habit
+- Write: topics (simple list), entries as Thought, Note or Draft, in an editor that saves as you type
+- Sources: cite an item from the library at a position, with a quote; links back to it
+- "To a topic": send quick notes, final thoughts and "where I stopped" quotes from reading
+- Habit: writing streak, words today and this week, writing dots on the calendar, line on the home card
+- Export a topic as Markdown
+- Database version 3; backup format 2 includes writing (format 1 backups still restore)
+
 ## Item types: books, articles, videos, podcasts (2026-12-19)
 - Library items have a type, picked when adding: Book, Article / web page, Video, Podcast / audio
 - Videos and podcasts track progress by time (type `25`, `25:30` or `1:02:03`)

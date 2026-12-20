@@ -4,9 +4,13 @@
 // sessions: { id, bookId, date: "YYYY-MM-DD", startTime: "HH:MM", minutes,
 //             from, to, note, notes, stopText, stopLink, startedAt, createdAt, updatedAt }
 // settings: { key, value }   e.g. { key: "dailyGoal", value: 20 }
+// topics:   { id, title, description, createdAt, updatedAt }
+// entries:  { id, topicId, kind: "thought" | "note" | "draft", title, text, words,
+//             sources: [{ bookId, title, unit, pos, quote }], createdAt, updatedAt }
+// writingDays: { date: "YYYY-MM-DD", words }   words added that day (for the habit)
 
 const DB_NAME = "reading-log";
-const DB_VERSION = 2; // 2: added "settings"
+const DB_VERSION = 3; // 2: added "settings"; 3: added "topics", "entries", "writingDays"
 
 let opening = null;
 
@@ -25,6 +29,16 @@ function open() {
       }
       if (!db.objectStoreNames.contains("settings")) {
         db.createObjectStore("settings", { keyPath: "key" });
+      }
+      if (!db.objectStoreNames.contains("topics")) {
+        db.createObjectStore("topics", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("entries")) {
+        const entries = db.createObjectStore("entries", { keyPath: "id" });
+        entries.createIndex("topicId", "topicId");
+      }
+      if (!db.objectStoreNames.contains("writingDays")) {
+        db.createObjectStore("writingDays", { keyPath: "date" });
       }
     };
     request.onsuccess = () => {
@@ -105,34 +119,89 @@ export const getSetting = async (key, fallback = null) => {
 export const setSetting = (key, value) =>
   run("settings", "readwrite", (tx) => req(tx.objectStore("settings").put({ key, value })));
 
+// ---------- Writing ----------
+
+export const getTopics = () =>
+  run("topics", "readonly", (tx) => req(tx.objectStore("topics").getAll()));
+
+export const getTopic = (id) =>
+  run("topics", "readonly", (tx) => req(tx.objectStore("topics").get(id)));
+
+export const saveTopic = (topic) =>
+  run("topics", "readwrite", (tx) => req(tx.objectStore("topics").put({ ...topic, updatedAt: Date.now() })));
+
+// Deletes a topic and every entry in it.
+export const deleteTopic = (id) =>
+  run(["topics", "entries"], "readwrite", async (tx) => {
+    tx.objectStore("topics").delete(id);
+    const entries = tx.objectStore("entries");
+    const keys = await req(entries.index("topicId").getAllKeys(id));
+    keys.forEach((key) => entries.delete(key));
+  });
+
+export const getEntries = () =>
+  run("entries", "readonly", (tx) => req(tx.objectStore("entries").getAll()));
+
+export const getEntriesForTopic = (topicId) =>
+  run("entries", "readonly", (tx) => req(tx.objectStore("entries").index("topicId").getAll(topicId)));
+
+export const getEntry = (id) =>
+  run("entries", "readonly", (tx) => req(tx.objectStore("entries").get(id)));
+
+// Saves an entry and, in the same transaction, adds `wordsAdded` to that day's
+// writing count and marks the topic as recently active.
+export const saveEntry = (entry, { wordsAdded = 0, date } = {}) =>
+  run(["entries", "writingDays", "topics"], "readwrite", async (tx) => {
+    const now = Date.now();
+    tx.objectStore("entries").put({ ...entry, updatedAt: now });
+    if (wordsAdded > 0 && date) {
+      const days = tx.objectStore("writingDays");
+      const day = await req(days.get(date));
+      days.put({ date, words: (day?.words || 0) + wordsAdded });
+    }
+    const topics = tx.objectStore("topics");
+    const topic = await req(topics.get(entry.topicId));
+    if (topic) topics.put({ ...topic, updatedAt: now });
+  });
+
+export const deleteEntry = (id) =>
+  run("entries", "readwrite", (tx) => req(tx.objectStore("entries").delete(id)));
+
+export const getWritingDays = () =>
+  run("writingDays", "readonly", (tx) => req(tx.objectStore("writingDays").getAll()));
+
 // ---------- Backup ----------
 
 export const getAllSettings = () =>
   run("settings", "readonly", (tx) => req(tx.objectStore("settings").getAll()));
 
+const ALL_STORES = ["books", "sessions", "settings", "topics", "entries", "writingDays"];
+
 export async function exportAll() {
-  const [books, sessions, settings] = await Promise.all([getBooks(), getSessions(), getAllSettings()]);
-  return { books, sessions, settings: settings.filter((s) => s.key !== "lastBackupAt") };
+  const [books, sessions, settings, topics, entries, writingDays] = await Promise.all([
+    getBooks(), getSessions(), getAllSettings(), getTopics(), getEntries(), getWritingDays(),
+  ]);
+  return { books, sessions, settings: settings.filter((s) => s.key !== "lastBackupAt"), topics, entries, writingDays };
 }
 
 // Writes records exactly as given (keeps their updatedAt). With replace, everything
 // on the device is cleared first. One transaction: all of it is saved, or none.
-export const importAll = ({ books, sessions, settings }, { replace = false } = {}) =>
-  run(["books", "sessions", "settings"], "readwrite", (tx) => {
-    const b = tx.objectStore("books"), s = tx.objectStore("sessions"), st = tx.objectStore("settings");
+export const importAll = ({ books, sessions, settings, topics = [], entries = [], writingDays = [] }, { replace = false } = {}) =>
+  run(ALL_STORES, "readwrite", (tx) => {
+    const store = (name) => tx.objectStore(name);
     if (replace) {
-      b.clear();
-      s.clear();
-      st.delete("dailyGoal"); // the record of the last backup is kept
+      ["books", "sessions", "topics", "entries", "writingDays"].forEach((name) => store(name).clear());
+      store("settings").delete("dailyGoal"); // the record of the last backup is kept
     }
-    books.forEach((x) => b.put(x));
-    sessions.forEach((x) => s.put(x));
-    settings.forEach((x) => st.put(x));
+    books.forEach((x) => store("books").put(x));
+    sessions.forEach((x) => store("sessions").put(x));
+    settings.forEach((x) => store("settings").put(x));
+    topics.forEach((x) => store("topics").put(x));
+    entries.forEach((x) => store("entries").put(x));
+    writingDays.forEach((x) => store("writingDays").put(x));
   });
 
 export const deleteEverything = () =>
-  run(["books", "sessions", "settings"], "readwrite", (tx) => {
-    tx.objectStore("books").clear();
-    tx.objectStore("sessions").clear();
-    tx.objectStore("settings").clear();
+  run(ALL_STORES, "readwrite", (tx) => {
+    ALL_STORES.forEach((name) => tx.objectStore(name).clear());
   });

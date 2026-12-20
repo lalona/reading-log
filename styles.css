@@ -328,3 +328,92 @@ textarea { resize: vertical; min-height: 120px; }
   font-size: 12px; font-weight: 700; color: var(--accent); border: 1px solid var(--line); background: var(--bg);
 }
 .stop .clock-at { font: 700 30px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
+
+/* Tabs: Read · Write · Habit */
+.tabs { display: flex; gap: 6px; margin: 0 0 6px; }
+.tabs a {
+  flex: 1; display: flex; align-items: center; justify-content: center; min-height: 44px;
+  border-radius: 999px; color: #f6dfe5; text-decoration: none; font-weight: 700;
+  background: rgba(255, 255, 255, .08);
+}
+.tabs a[aria-current="page"] { background: var(--gold); color: #2a1a00; }
+.tabs + h1 { margin-top: 14px; }
+
+/* Write: topics and entries */
+.new-topic { margin-top: 32px; padding-top: 4px; border-top: 1px solid var(--line); }
+.new-topic h2 { margin: 18px 0 0; }
+.topic-stats { margin: 22px 0 0; }
+.entry-card { position: relative; padding: 16px 0; border-top: 1px solid var(--line); }
+.entry-card:first-of-type { margin-top: 18px; }
+.entry-card .eh { display: flex; gap: 10px; align-items: center; padding-right: 64px; font-size: 14px; color: var(--muted); }
+.entry-card h3 { margin: 6px 0 0; font: 700 20px/1.25 Georgia, "Times New Roman", serif; }
+.entry-text { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry-text.clamp { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+.entry-card .edit {
+  position: absolute; top: 10px; right: 0; min-height: 40px; display: inline-flex; align-items: center;
+  padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); text-decoration: none; font-size: 14px;
+}
+.kind-tag { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--line); color: var(--accent); }
+.kind-tag.k-draft { background: var(--accent); color: #fff; border-color: var(--accent); }
+.link-btn {
+  background: none; border: 0; padding: 8px 0; min-height: 40px; color: var(--accent);
+  font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+}
+.link-btn.send { display: block; padding: 2px 0; min-height: 36px; font-size: 14px; }
+.topic-edit { margin-top: 32px; padding-top: 8px; border-top: 1px solid var(--line); }
+.topic-edit summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+
+/* Sources */
+.source { display: grid; gap: 4px; margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--gold); background: var(--card); border-radius: 0 10px 10px 0; }
+.source q { font-family: Georgia, "Times New Roman", serif; font-style: italic; overflow-wrap: anywhere; }
+.source-label { font-size: 14px; font-weight: 700; color: var(--muted); }
+.source-label a { color: var(--accent); }
+.source .btn { justify-self: start; }
+.source-picker { display: grid; gap: 12px; margin: 10px 0; padding: 14px; border: 1px dashed var(--line); border-radius: 14px; }
+.source-picker label { display: grid; gap: 6px; font-weight: 600; }
+.source-picker .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.source-picker .row .btn { flex: 1 1 120px; }
+.sources { margin-top: 4px; }
+.sources > .btn { width: 100%; margin-top: 10px; }
+
+/* Editor */
+.editor .form { gap: 12px; }
+.editor-top { display: grid; gap: 10px; }
+.editor .kinds { margin: 0; }
+.title-input { font: 700 22px/1.3 Georgia, "Times New Roman", serif; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 10px 2px; }
+.write-area {
+  min-height: 240px; font-size: 18px; line-height: 1.65; padding: 14px 2px; border: 0; border-radius: 0;
+  resize: none; overflow: hidden; background: transparent;
+}
+.title-input:focus-visible, .write-area:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--gold); }
+.editor-status { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+#saved { color: var(--ok); font-weight: 600; }
+
+/* Send to a topic */
+.topic-list { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.topic-list legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+.topic-opt { position: relative; display: block; }
+.topic-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.topic-opt span { display: flex; align-items: center; min-height: 48px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 600; }
+.topic-opt input:checked + span { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+.topic-opt input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* Writing in the habit screens */
+.hc-write { grid-column: 1 / -1; font-size: 14px; color: var(--muted); padding-top: 8px; border-top: 1px solid var(--line); }
+.writing-habit .hint a { font-weight: 700; }
+.cal-day { position: relative; }
+.cal-day.w::after, .wdot {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: #2f7dd1; display: inline-block;
+}
+.cal-day.w::after { position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 2px var(--bg); }
+.wdot-key { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; }
+.day-writing { margin-top: 6px !important; }
+
+/* Kind buttons (Thought / Note / Draft) */
+.kinds { display: flex; gap: 8px; flex-wrap: wrap; }
+.kinds button {
+  flex: 1 1 90px; min-height: 44px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+.kinds button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.section-k { margin: 0 0 4px; font-size: 15px; font-weight: 700; letter-spacing: .02em; color: var(--muted); }

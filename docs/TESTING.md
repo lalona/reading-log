@@ -16,6 +16,7 @@ python3 tests/run_all.py --unit   # only the unit tests (seconds, no install)
 | `habit.test.mjs` | date math across years, leap days and DST; streaks; goal streak; weeks; month grid; calendar levels |
 | `resume.test.mjs` | building text-fragment links, escaping, ranges for long text, reading pasted links |
 | `format.test.mjs` | time input and display, item types, positions, reading order for sessions without a start time |
+| `writing.test.mjs` | word counts (accents, punctuation), only-growth counting, source labels, Markdown export, file names |
 | `backup.test.mjs` | round trip, refusing wrong/newer/damaged files, cleaning bad records and links, merge rules |
 
 Run one: `node tests/habit.test.mjs`. Each prints `ok`/`FAIL` lines and exits non-zero on failure.
@@ -33,6 +34,7 @@ server on a free port, so they don't interfere.
 | `test_habit.py` | seeded history → streak, longest streak, goal streak, today vs goal, calendar shading and day details, home card |
 | `test_offline.py` | served under `/reading-log/` like GitHub Pages: manifest, installability, service worker control, a full session with no network, deep links offline |
 | `test_media.py` | videos and podcasts: type picker, time fields and validation, notes at a time, Continue watching link at the second, sites that can't start at a time, switching items in the session form, unit-change warning |
+| `test_writing.py` | tabs, topics, editor autosave (reload, flush on leaving), word counts for the habit, kinds, sources, moving entries, empty entries, Send to a topic from the journal and a running session, Markdown export, writing streak and calendar, backup and merge of writing |
 | `test_backup.py` | download a backup and check its contents, delete all, refuse bad files, restore, merge without duplicates, cancel and confirm replace |
 
 Setup:

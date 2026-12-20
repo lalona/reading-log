@@ -33,7 +33,12 @@ index.html ──loads──▶ src/app.js (router + screens)
 | `#/start[/:bookId]` | `startView()` | Pick a book, confirm the start page |
 | `#/reading` | `readingView()` | Running clock, "pick up from", quick notes, cancel |
 | `#/finish` | `finishView()` | Ending page, minutes, notes, final thoughts, where I stopped |
-| `#/habit` | `habitView()` | Streak, today vs goal, week bars, calendar, goal form, totals |
+| `#/habit` | `habitView()` | Reading streak, today vs goal, writing streak and words, week bars, calendar (writing dots), goal form, totals |
+| `#/write` | `W.writeView()` | Topics with counts; create a topic |
+| `#/topic/:id` | `W.topicView()` | Entries (newest first), Write, Export as Markdown, edit/delete topic |
+| `#/entry/new[/:topicId]` | `W.entryView()` | New entry in the editor (topic preselected) |
+| `#/entry/:id` | `W.entryView()` | Edit an entry: topic, kind, title, text, sources; autosaves |
+| `#/send` | `W.sendView()` | Send a reading note or quote to a topic (needs `W.sendToTopic(payload)` first) |
 | `#/settings` | `settingsView()` | Backup download/share, restore preview, delete all |
 | `#/book/new` | `bookForm()` | Add to library: type, title, unit, total/length, link |
 | `#/book/:id` | `bookView()` | Progress, where you stopped, actions, journal |
@@ -42,10 +47,14 @@ index.html ──loads──▶ src/app.js (router + screens)
 | `#/session/:id` | `sessionForm(id)` | Edit or delete a saved session |
 
 Unknown hashes show home. The manifest's shortcuts open `#/start` and `#/habit`.
+Home, Write and Habit show a tab bar (`header(title, { tab })`); other screens show ‹ Back.
+`W.*` views live in `src/write.js` and receive `uiKit()` (app, header, go, setFlash, takeFlash, plural).
 
 ## Where data lives
 
-### IndexedDB: database `reading-log`, version 2
+### IndexedDB: database `reading-log`, version 3
+
+Version history: 1 books + sessions; 2 adds `settings`; 3 adds `topics`, `entries`, `writingDays`.
 
 Object stores are schemaless: records can gain fields without a migration, but every reader
 must treat newer fields as optional.
@@ -85,6 +94,31 @@ must treat newer fields as optional.
 |---|---|
 | `dailyGoal` | minutes per day (1–600) or null |
 | `lastBackupAt` | ms timestamp of the last download/share (not included in backups) |
+
+**`topics`** (key `id`)
+
+| Field | Type | Notes |
+|---|---|---|
+| `id`, `title` | string | title required, unique by name (case-insensitive) when created |
+| `description` | string | optional |
+| `createdAt`, `updatedAt` | ms timestamps | `updatedAt` also moves when an entry in it is saved (for ordering) |
+
+**`entries`** (key `id`, index `topicId`)
+
+| Field | Type | Notes |
+|---|---|---|
+| `id`, `topicId` | string | |
+| `kind` | `"thought"` \| `"note"` \| `"draft"` | |
+| `title` | string | optional |
+| `text` | string | can be long (backup keeps up to 2,000,000 characters) |
+| `words` | number | word count of `text` (`countWords`) |
+| `sources` | array of `{ bookId, title, unit, pos, quote }` | `title` and `unit` are copies, so a source still reads right after its item is deleted; `pos` in the item's unit or null |
+| `createdAt`, `updatedAt` | ms timestamps | |
+
+An entry is valid if it has text, a title, or a source with a quote. Blank entries are never saved.
+
+**`writingDays`** (key `date`): `{ date: "YYYY-MM-DD", words }`, words **added** that day.
+`saveEntry(entry, { wordsAdded, date })` updates it in the same transaction as the entry.
 
 ### localStorage
 
@@ -151,6 +185,22 @@ the session was finished or canceled in another tab (the `startedAt` no longer m
 - A pasted link is stored as-is in `stopLink`; `textFromLink` reads the words back for display.
 - If the page text changed, browsers just open the top of the page; the position is still there.
 
+### Writing (`src/write.js`, `src/writing.js`)
+
+- **Autosave:** the editor saves 700 ms after the last change, and immediately when leaving
+  the screen (`route()` awaits `flushPending()`), when the app goes to the background
+  (`visibilitychange`) and on `pagehide`. Saves are chained so they never overlap.
+- **Words for the habit:** each save adds `wordsAdded(lastSavedText, newText)`: only growth
+  counts, deleting never subtracts. Text sent from reading doesn't count (it was written
+  while reading); only words added to it on the Send screen do.
+- **Empty entries:** a new entry with nothing in it is not saved; emptying an existing one and
+  tapping Done asks to delete it.
+- **Send to a topic:** `W.sendToTopic({ text, source, returnTo })` from the journal (quick notes,
+  final thoughts, "where I stopped" quotes) or the reading screen (quick notes). The payload is
+  kept in memory only; after a reload `#/send` goes to the Write tab.
+- **Export:** `topicToMarkdown` (oldest entry first, quotes as blockquotes with their source),
+  shared as a file where the phone supports it, otherwise downloaded.
+
 ### Habit (`src/habit.js`)
 
 - A **reading day** is any day with at least one session (minutes optional).
@@ -160,6 +210,8 @@ the session was finished or canceled in another tab (the `startedAt` no longer m
 - **Week** starts on the locale's first day (`Intl.Locale#getWeekInfo`; Sunday in en-US).
 - **Calendar shade** (`level`): with a goal 1 = some, 2 = half the goal, 3 = goal met;
   without a goal 1 = under 15 min, 2 = under 30, 3 = 30 or more.
+- **Writing streak** uses the same `streaks()` on `writingDays` (days with words > 0). The
+  calendar marks writing days with a blue dot; the day detail lists words and entries.
 - All date math uses local `"YYYY-MM-DD"` strings and `addDays`, which is safe across
   daylight-saving changes.
 
@@ -168,15 +220,19 @@ the session was finished or canceled in another tab (the `startedAt` no longer m
 File (`reading-log-backup-YYYY-MM-DD.json`):
 
 ```json
-{ "app": "reading-log", "format": 1, "exportedAt": 1766170000000,
-  "data": { "books": [...], "sessions": [...], "settings": [{ "key": "dailyGoal", "value": 20 }] } }
+{ "app": "reading-log", "format": 2, "exportedAt": 1766170000000,
+  "data": { "books": [...], "sessions": [...], "settings": [{ "key": "dailyGoal", "value": 20 }],
+            "topics": [...], "entries": [...], "writingDays": [{ "date": "2026-12-19", "words": 120 }] } }
 ```
+
+Format 1 (before writing) has no topics, entries or writingDays and still restores.
 
 - `readBackup` refuses other files and newer formats, cleans every record field by field
   (`cleanBook`, `cleanSession`, `cleanNote`), drops invalid records and sessions whose book
   is missing, drops non-`http(s)` links, and reports how many were skipped.
-- **Merge** (`mergeData`): nothing local is deleted; for records in both, the higher
-  `updatedAt` wins; local settings win unless missing.
+- **Merge** (`mergeData`): nothing local is deleted; for records in both (books, sessions,
+  topics, entries), the higher `updatedAt` wins; local settings win unless missing; for a
+  writing day in both, the larger word count is kept.
 - **Replace**: clears books and sessions, then writes the backup.
 - `importAll` runs in one transaction: everything is saved or nothing is.
 
@@ -216,4 +272,6 @@ File (`reading-log-backup-YYYY-MM-DD.json`):
 | Percent unit with total 100 | Articles have no page numbers; keeps habit and progress math the same |
 | Hash routes | Static hosting can't rewrite paths; deep links work offline |
 | Items stay in the `books` store | Renaming stored names would break old data and backups; only the UI says "library" |
+| Writing in its own files (`write.js`, `writing.js`) | Keeps `app.js` manageable; shared UI passed in, so no circular imports |
+| Words counted only when they're added | A streak shouldn't drop because you edited; rewriting is still writing |
 | Time stored as seconds | Same whole-number math as pages: progress, deltas, validation, backups |

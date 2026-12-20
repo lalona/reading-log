@@ -30,7 +30,7 @@ async def main(s: Suite):
             path = tmp / d.suggested_filename
             await d.save_as(path)
             data = json.loads(path.read_text())
-            s.check(data["app"] == "reading-log" and data["format"] == 1, "backup file header")
+            s.check(data["app"] == "reading-log" and data["format"] == 2, "backup file header")
             s.check(len(data["data"]["books"]) == 2 and len(data["data"]["sessions"]) == 11, "backup has all books and sessions")
             s.check({"key": "dailyGoal", "value": 25} in data["data"]["settings"], "backup has the goal")
             s.check(any(x.get("notes") and x.get("stopText") == "la última frase" for x in data["data"]["sessions"]), "backup has notes and stop text")

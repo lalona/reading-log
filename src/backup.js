@@ -2,15 +2,16 @@
 // so they can be tested with Node.
 //
 // File: {
-//   app: "reading-log", format: 1, exportedAt: <ms>,
-//   data: { books: [...], sessions: [...], settings: [{ key, value }] }
+//   app: "reading-log", format: 2, exportedAt: <ms>,
+//   data: { books, sessions, settings: [{ key, value }], topics, entries, writingDays }
 // }
+// Format 1 (before writing) had no topics, entries or writingDays; it still restores.
 
 export const APP_ID = "reading-log";
-export const FORMAT = 1;
+export const FORMAT = 2;
 
-export function makeBackup({ books, sessions, settings }, now = Date.now()) {
-  return { app: APP_ID, format: FORMAT, exportedAt: now, data: { books, sessions, settings } };
+export function makeBackup({ books, sessions, settings, topics = [], entries = [], writingDays = [] }, now = Date.now()) {
+  return { app: APP_ID, format: FORMAT, exportedAt: now, data: { books, sessions, settings, topics, entries, writingDays } };
 }
 
 export function backupFileName(now = new Date()) {
@@ -70,6 +71,51 @@ function cleanSession(s) {
   };
 }
 
+const KINDS = ["thought", "note", "draft"];
+const TEXT_MAX = 2_000_000; // long drafts
+
+function cleanTopic(t) {
+  if (!isObj(t) || !str(t.id) || !str(t.title).trim()) return null;
+  return {
+    id: str(t.id, 200),
+    title: str(t.title, 300).trim(),
+    description: str(t.description, 2000),
+    createdAt: time(t.createdAt) || Date.now(),
+    updatedAt: time(t.updatedAt) || time(t.createdAt) || Date.now(),
+  };
+}
+
+function cleanSource(x) {
+  if (!isObj(x) || !str(x.title).trim()) return null;
+  return {
+    bookId: str(x.bookId, 200),
+    title: str(x.title, 500),
+    unit: UNITS.includes(x.unit) ? x.unit : "page",
+    pos: int(x.pos),
+    quote: str(x.quote, 5000),
+  };
+}
+
+function cleanEntry(e) {
+  if (!isObj(e) || !str(e.id) || !str(e.topicId)) return null;
+  const text = str(e.text, TEXT_MAX), title = str(e.title, 500);
+  const sources = Array.isArray(e.sources) ? e.sources.slice(0, 50).map(cleanSource).filter(Boolean) : [];
+  if (!text.trim() && !title.trim() && !sources.some((x) => x.quote.trim())) return null;
+  return {
+    id: str(e.id, 200),
+    topicId: str(e.topicId, 200),
+    kind: KINDS.includes(e.kind) ? e.kind : "note",
+    title,
+    text,
+    words: int(e.words) ?? 0,
+    sources,
+    createdAt: time(e.createdAt) || Date.now(),
+    updatedAt: time(e.updatedAt) || time(e.createdAt) || Date.now(),
+  };
+}
+
+const cleanDay = (d) => (isObj(d) && DATE.test(str(d.date)) && int(d.words) ? { date: d.date, words: d.words } : null);
+
 const SETTINGS = { dailyGoal: (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= 600) };
 
 // Checks a parsed file. Returns { ok, error } or { ok, backup, skipped } with cleaned records.
@@ -92,16 +138,29 @@ export function readBackup(parsed) {
     .filter((x) => isObj(x) && SETTINGS[x.key]?.(x.value))
     .map((x) => ({ key: x.key, value: x.value }));
 
+  // Writing (format 2). Missing in format 1 files: treated as empty.
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const topics = list(d.topics).map(cleanTopic).filter(Boolean);
+  const topicIds = new Set(topics.map((t) => t.id));
+  const entries = list(d.entries).map(cleanEntry).filter((e) => e && topicIds.has(e.topicId));
+  const writingDays = list(d.writingDays).map(cleanDay).filter(Boolean);
+
   return {
     ok: true,
-    backup: { exportedAt: time(parsed.exportedAt), books, sessions, settings },
-    skipped: { books: d.books.length - books.length, sessions: d.sessions.length - sessions.length },
+    backup: { exportedAt: time(parsed.exportedAt), format: parsed.format, books, sessions, settings, topics, entries, writingDays },
+    skipped: {
+      books: d.books.length - books.length,
+      sessions: d.sessions.length - sessions.length,
+      topics: list(d.topics).length - topics.length,
+      entries: list(d.entries).length - entries.length,
+    },
   };
 }
 
 // Combines what's on the device with a backup. For a record in both, the one
 // changed most recently wins. Nothing on the device is deleted.
 // Settings: the device keeps its own unless it has none.
+// Writing days: for a day in both, the larger word count is kept.
 export function mergeData(local, incoming) {
   const merge = (mine, theirs) => {
     const byId = new Map(mine.map((r) => [r.id, r]));
@@ -115,12 +174,24 @@ export function mergeData(local, incoming) {
   };
   const books = merge(local.books, incoming.books);
   const sessions = merge(local.sessions, incoming.sessions);
+  const topics = merge(local.topics || [], incoming.topics || []);
+  const entries = merge(local.entries || [], incoming.entries || []);
+  const days = new Map((local.writingDays || []).map((d) => [d.date, d]));
+  for (const d of incoming.writingDays || []) {
+    if ((days.get(d.date)?.words || 0) < d.words) days.set(d.date, d);
+  }
   const localKeys = new Map(local.settings.map((s) => [s.key, s]));
   for (const s of incoming.settings) {
     if (!localKeys.has(s.key) || localKeys.get(s.key).value == null) localKeys.set(s.key, s);
   }
   return {
-    data: { books: books.list, sessions: sessions.list, settings: [...localKeys.values()] },
-    counts: { booksAdded: books.added, booksUpdated: books.updated, sessionsAdded: sessions.added, sessionsUpdated: sessions.updated },
+    data: {
+      books: books.list, sessions: sessions.list, settings: [...localKeys.values()],
+      topics: topics.list, entries: entries.list, writingDays: [...days.values()],
+    },
+    counts: {
+      booksAdded: books.added, booksUpdated: books.updated, sessionsAdded: sessions.added, sessionsUpdated: sessions.updated,
+      topicsAdded: topics.added, topicsUpdated: topics.updated, entriesAdded: entries.added, entriesUpdated: entries.updated,
+    },
   };
 }

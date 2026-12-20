@@ -17,12 +17,20 @@ In the code and data an item is still called a "book" (`books` store, `bookId`, 
 `#/book/:id`). Only the screens say "library" / "item". Don't rename the stored names: old
 data and backups depend on them.
 
+The app has three tabs: **Read** (library and sessions), **Write** (a notebook of topics)
+and **Habit** (reading and writing streaks).
+
 The core loop: **Start reading / watching / listening** (pick an item, the start position is
 prefilled) → a clock runs, and they can add quick notes → **Finish** (ending position, final
 thoughts, and for text "where I stopped", the last sentence read, which becomes a link back
 to that spot; for videos and podcasts the ending time itself becomes a link that opens at that second).
 On top of that: a journal per book, habit tracking (streak, daily goal, calendar), offline
 use, and backup files.
+
+**Writing:** topics (a simple list), each with entries (Thought, Note or Draft) written in an
+editor that autosaves. Entries can cite sources from the library (item + position + quote),
+and any reading note, final thought or "where I stopped" quote can be sent to a topic.
+Words added count toward a writing streak on the Habit tab. Topics export as Markdown.
 
 - Live site: https://lalona.github.io/reading-log/
 - Repo: https://github.com/lalona/reading-log (deploys from `main` via GitHub Pages)
@@ -59,6 +67,9 @@ use, and backup files.
 | `src/resume.js` | "Where I stopped" → text-fragment links (`#:~:text=`); `linkAtTime` for videos and podcasts |
 | `src/habit.js` | Streaks, weeks, month grid, calendar shading (pure functions) |
 | `src/backup.js` | Backup file format: build, validate, merge (pure functions) |
+| `src/fields.js` | Position inputs shared by every screen (`posAttrs`, `readPos`, `posValue`, `setPosInput`, `wholeNumber`) |
+| `src/writing.js` | Writing helpers: word counts, source labels, Markdown export (pure functions) |
+| `src/write.js` | Write tab screens: topics, topic, editor with autosave, Send to a topic. Gets shared UI from `app.js` via `uiKit()` |
 | `src/pwa.js` | Service worker registration, install prompt, persistent storage |
 | `sw.js` | Service worker: network first, cached copy when offline |
 | `manifest.webmanifest`, `icons/` | Install metadata and icons (`icons/*.svg` are the sources) |
@@ -83,10 +94,15 @@ Ask the owner before pushing if they haven't asked for the change to go live.
 at the top), write an `async function fooView()` that sets `app.innerHTML` using `header()`,
 link to it with `href="#/foo"`. Show messages after an action with `flash = "..."` then `go(...)`.
 
+**Adding a writing screen.** Put it in `src/write.js` as `export async function fooView(ui, ...)`,
+using `ui.header`, `ui.go`, `ui.setFlash`, and route to it in `route()` in `app.js`.
+The editor must keep `pendingFlush` set while it has unsaved text: `route()` awaits
+`W.flushPending()` before changing screens, so text is never lost on navigation.
+
 **Adding a field to a book or session.** Objects in IndexedDB are schemaless, so no database
 migration is needed, but you must:
 1. Treat the field as optional when reading (old records won't have it).
-2. Add it to `cleanBook` / `cleanSession` in `src/backup.js`, or **backups will drop it**.
+2. Add it to `cleanBook` / `cleanSession` (or `cleanTopic` / `cleanEntry`) in `src/backup.js`, or **backups will drop it**.
 3. Add it to the data model in `docs/ARCHITECTURE.md` and a check in `tests/backup.test.mjs`.
 
 **Adding an item type.** Add it to `TYPES` in `src/format.js` (label, noun, units, wording),
@@ -110,17 +126,20 @@ See how the step-2 `reading-log:timer` key is still migrated.
 
 ## Current status
 
-All six planned steps are done, plus item types (see the roadmap in [README.md](README.md) and
-[CHANGELOG.md](CHANGELOG.md)): books and sessions, the start → reading → finish flow with
-in-session notes, continue-reading links and a percent unit for articles, habit tracking,
-install and offline, backup and restore, these docs, and videos and podcasts tracked by time.
+All six planned steps are done, plus item types and the writing module (see the roadmap in
+[README.md](README.md) and [CHANGELOG.md](CHANGELOG.md)): books and sessions, the start →
+reading → finish flow with in-session notes, continue-reading links and a percent unit for
+articles, habit tracking, install and offline, backup and restore, these docs, videos and
+podcasts tracked by time, and Write: topics, entries, sources, Send to a topic, writing streak.
 
 Ideas the owner has mentioned or that came up, not built yet:
 - Sync between devices (would need an account or a storage service; today it's backup files)
 - Daily reading reminders (push notifications need a server, or use Android alarms)
 - Android share target: share an article or a highlight link from Chrome straight into the app
 - Optional screenshot attached to a note
-- A per-book "notes" export (for example to Markdown)
+- A per-book "notes" export (topics already export to Markdown)
+- Topics inside topics (the owner chose a simple list for now)
+- A daily writing goal in words (today only the streak and word counts exist)
 
 ## Working with the owner
 
