@@ -417,3 +417,15 @@ textarea { resize: vertical; min-height: 120px; }
 }
 .kinds button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
 .section-k { margin: 0 0 4px; font-size: 15px; font-weight: 700; letter-spacing: .02em; color: var(--muted); }
+
+/* Archive */
+.archive-note {
+  display: grid; gap: 10px; margin-top: 18px; padding: 14px 16px; border-radius: 14px;
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--muted);
+}
+.archive-note.done { border-left-color: var(--gold); }
+.archive-note .btn { justify-self: start; }
+.archive-card { display: grid; gap: 10px; }
+.archive-card a { display: block; color: var(--ink); text-decoration: none; }
+.archive-card .btn { justify-self: start; }
+.lib-actions { margin-top: 0; }

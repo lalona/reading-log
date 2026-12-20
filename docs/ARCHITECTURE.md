@@ -34,6 +34,7 @@ index.html ──loads──▶ src/app.js (router + screens)
 | `#/reading` | `readingView()` | Running clock, "pick up from", quick notes, cancel |
 | `#/finish` | `finishView()` | Ending page, minutes, notes, final thoughts, where I stopped |
 | `#/habit` | `habitView()` | Reading streak, today vs goal, writing streak and words, week bars, calendar (writing dots), goal form, totals |
+| `#/archive` | `archiveView()` | Archived items, newest first, each with "Bring back to active" |
 | `#/write` | `W.writeView()` | Topics with counts; create a topic |
 | `#/topic/:id` | `W.topicView()` | Entries (newest first), Write, Export as Markdown, edit/delete topic |
 | `#/entry/new[/:topicId]` | `W.entryView()` | New entry in the editor (topic preselected) |
@@ -70,6 +71,7 @@ must treat newer fields as optional.
 | `unit` | `"page"` \| `"paragraph"` \| `"percent"` \| `"time"` | how progress is counted; `time` positions are **whole seconds** |
 | `total` | number or null | optional; always `100` for `percent`; the length in seconds for `time` |
 | `link` | string | `http(s)` URL or empty (physical books) |
+| `archivedAt` | ms timestamp, optional | set by `setArchived(id, true)`; missing or null means active |
 | `createdAt`, `updatedAt` | ms timestamps | `saveBook()` sets `updatedAt` |
 
 **`sessions`** (key `id`, index `bookId`)
@@ -153,6 +155,16 @@ the session was finished or canceled in another tab (the `startedAt` no longer m
 - `linkAtTime(url, seconds)`: YouTube `?t=1530s` (embeds `?start=`), Vimeo `#t=1530s`,
   video/audio files `#t=1530`; other sites unchanged, and the screen says which time to jump to.
 - Changing the unit of an item that has sessions asks first: logged numbers are not converted.
+
+### Archive
+
+- Archived items are hidden from Home, the Start screen and the item list in "Log a past
+  session" (unless the session being edited, or the page you came from, is that item).
+- They keep their page and journal, count in every habit number, and appear in the writing
+  source picker under an "Archive" group.
+- A finished item (position reaches its total) suggests "Move to archive" on its page; any
+  item can be archived from its page. Nothing is archived automatically.
+- An item with a running session can't be archived until the session ends.
 
 ### Progress
 

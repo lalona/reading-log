@@ -18,7 +18,9 @@ In the code and data an item is still called a "book" (`books` store, `bookId`, 
 data and backups depend on them.
 
 The app has three tabs: **Read** (library and sessions), **Write** (a notebook of topics)
-and **Habit** (reading and writing streaks).
+and **Habit** (reading and writing streaks). Finished items can be moved to an **Archive**
+(`archivedAt` on the item): they leave Home and the Start/Log pickers but keep their journal,
+still count in the habit, can still be cited, and can be brought back.
 
 The core loop: **Start reading / watching / listening** (pick an item, the start position is
 prefilled) → a clock runs, and they can add quick notes → **Finish** (ending position, final
@@ -130,7 +132,8 @@ All six planned steps are done, plus item types and the writing module (see the 
 [README.md](README.md) and [CHANGELOG.md](CHANGELOG.md)): books and sessions, the start →
 reading → finish flow with in-session notes, continue-reading links and a percent unit for
 articles, habit tracking, install and offline, backup and restore, these docs, videos and
-podcasts tracked by time, and Write: topics, entries, sources, Send to a topic, writing streak.
+podcasts tracked by time, Write: topics, entries, sources, Send to a topic, writing streak,
+and the Archive for finished items.
 
 Ideas the owner has mentioned or that came up, not built yet:
 - Sync between devices (would need an account or a storage service; today it's backup files)

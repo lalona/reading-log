@@ -67,4 +67,8 @@ eq(wm.data.writingDays.sort((a, b) => a.date.localeCompare(b.date)), [{ date: "2
 const quoteEntry = readBackup(makeBackup({ books: [], sessions: [], settings: [], topics: [topic], entries: [{ ...entry, id: "q", text: "", sources: [{ title: "Compendio", unit: "paragraph", pos: 1, quote: "Solo una cita" }] }] }));
 eq(quoteEntry.backup.entries.length, 1, "entry with only a quoted source is kept");
 eq(mergeData({ books: [], sessions: [], settings: [] }, { books: [], sessions: [], settings: [] }).data.topics, [], "merge works with old-shaped local data");
+
+// Archive
+const arch = readBackup(makeBackup({ books: [{ ...book, archivedAt: 1766200000000 }, { ...book, id: "b5", archivedAt: "yesterday" }], sessions: [], settings: [] }));
+eq([arch.backup.books[0].archivedAt, "archivedAt" in arch.backup.books[1]], [1766200000000, false], "archive date kept, invalid one dropped");
 process.exit(fails ? 1 : 0);

@@ -209,7 +209,13 @@ async function mountSourcePicker(box, onAdd) {
   const posOf = (id) => currentPosition(sessions.filter((s) => s.bookId === id));
   box.innerHTML = `<div class="source-picker">
     <label>From your library
-      <select data-sp="book">${books.map((b) => `<option value="${esc(b.id)}">${esc(b.title)}</option>`).join("")}</select>
+      <select data-sp="book">${(() => {
+        const opt = (b) => `<option value="${esc(b.id)}">${esc(b.title)}</option>`;
+        const active = books.filter((b) => !b.archivedAt), archived = books.filter((b) => b.archivedAt);
+        return archived.length
+          ? `<optgroup label="Active">${active.map(opt).join("")}</optgroup><optgroup label="Archive">${archived.map(opt).join("")}</optgroup>`
+          : active.map(opt).join("");
+      })()}</select>
     </label>
     <label><span><span data-sp="unit">Page</span> <small>optional</small></span><input data-sp="pos"></label>
     <label><span>Quote <small>optional</small></span><textarea data-sp="quote" rows="3" placeholder="The words you want to keep"></textarea></label>

@@ -39,6 +39,7 @@ function cleanBook(b) {
     unit: UNITS.includes(b.unit) ? b.unit : "page",
     total: b.unit === "percent" ? 100 : int(b.total) || null,
     link: LINK.test(str(b.link)) ? str(b.link, 4000) : "",
+    ...(time(b.archivedAt) ? { archivedAt: b.archivedAt } : {}),
     createdAt: time(b.createdAt) || Date.now(),
     updatedAt: time(b.updatedAt) || time(b.createdAt) || Date.now(),
   };

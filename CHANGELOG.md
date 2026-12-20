@@ -2,6 +2,12 @@
 
 All changes are on `main` and deploy to https://lalona.github.io/reading-log/ automatically.
 
+## Archive (2026-12-20)
+- "Move to archive" on an item's page (suggested once it's finished); Archive (N) link on Home
+- Archived items leave Home and the Start / Log pickers; "Bring back to active" from the
+  Archive screen or the item's page
+- Archived items keep their journal, count in the habit, can be cited when writing, and are backed up
+
 ## Writing (2026-12-19)
 - New tabs: Read · Write · Habit
 - Write: topics (simple list), entries as Thought, Note or Draft, in an editor that saves as you type

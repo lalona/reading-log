@@ -35,6 +35,7 @@ server on a free port, so they don't interfere.
 | `test_offline.py` | served under `/reading-log/` like GitHub Pages: manifest, installability, service worker control, a full session with no network, deep links offline |
 | `test_media.py` | videos and podcasts: type picker, time fields and validation, notes at a time, Continue watching link at the second, sites that can't start at a time, switching items in the session form, unit-change warning |
 | `test_writing.py` | tabs, topics, editor autosave (reload, flush on leaving), word counts for the habit, kinds, sources, moving entries, empty entries, Send to a topic from the journal and a running session, Markdown export, writing streak and calendar, backup and merge of writing |
+| `test_archive.py` | finished items suggest archiving, Home/Start/Log hide archived items, archive list, bring back from the page or the list, no archiving during a session, everything archived, still citable, habit and backup keep them |
 | `test_backup.py` | download a backup and check its contents, delete all, refuse bad files, restore, merge without duplicates, cancel and confirm replace |
 
 Setup:

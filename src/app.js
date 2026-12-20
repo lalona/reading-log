@@ -33,6 +33,7 @@ const go = (hash) => {
 // #/entry/new[/:topicId], #/entry/:id   the writing editor (autosaves)
 // #/send              send a reading note to a topic
 // #/settings          backup (export, import), delete all data
+// #/archive           finished items, with "Bring back to active"
 // #/book/new          add a book
 // #/book/:id          a book and its journal
 // #/book/:id/edit     edit a book
@@ -58,6 +59,7 @@ async function route() {
     if (h === "#/finish") return await finishView();
     if (h === "#/habit") return await habitView();
     if (h === "#/settings") return await settingsView();
+    if (h === "#/archive") return await archiveView();
     if (h === "#/book/new") return await bookForm();
     if ((m = h.match(/^#\/book\/([\w-]+)\/edit$/))) return await bookForm(m[1]);
     if ((m = h.match(/^#\/book\/([\w-]+)$/))) return await bookView(m[1]);
@@ -167,6 +169,9 @@ function progressText(book, n) {
   if (isPercent(book)) return `${pos(book, n)} read`;
   return book.total ? `${pos(book, n)} of ${totalText(book)} · ${p}%` : pos(book, n);
 }
+
+const isArchived = (book) => Boolean(book?.archivedAt);
+const isFinished = (book, sessions) => Boolean(book.total) && currentPosition(sessions) >= book.total;
 
 // Books sorted with the most recently read first.
 function booksByRecent(books, sessions) {
@@ -345,7 +350,9 @@ const lastStop = (sessions, book) => {
 async function home() {
   const [books, sessions] = await Promise.all([db.getBooks(), db.getSessions()]);
   const grouped = groupByBook(sessions);
-  const sorted = booksByRecent(books, sessions);
+  const activeBooks = books.filter((b) => !isArchived(b));
+  const archivedCount = books.length - activeBooks.length;
+  const sorted = booksByRecent(activeBooks, sessions);
 
   const sub = sessions.length
     ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} logged`
@@ -374,11 +381,12 @@ async function home() {
       ${habitCardHTML(sessions, goal, writingDays)}
       <div id="installSlot"></div>
       <div class="actions">
-        ${active ? "" : `<a class="btn primary" href="#/start">Start a session</a>`}
-        <a class="btn" href="#/log">Log a past session</a>
+        ${active || !activeBooks.length ? "" : `<a class="btn primary" href="#/start">Start a session</a>`}
+        ${activeBooks.length ? `<a class="btn" href="#/log">Log a past session</a>` : ""}
       </div>
 
       <h2>Your library</h2>
+      ${activeBooks.length ? "" : `<p class="muted">Nothing active right now: everything is in your archive. Add something new, or bring an item back from the archive.</p>`}
       <div class="cards">
         ${sorted.map((b) => {
           const s = (grouped[b.id] || []).sort(byReadingOrder);
@@ -394,7 +402,10 @@ async function home() {
           </a>`;
         }).join("")}
       </div>
-      <a class="btn" href="#/book/new">Add to library</a>
+      <div class="actions lib-actions">
+        <a class="btn" href="#/book/new">Add to library</a>
+        ${archivedCount ? `<a class="btn" href="#/archive">Archive (${archivedCount}) ›</a>` : ""}
+      </div>
       ${backupDue ? `<a class="backup-due" href="#/settings"><b>${lastBackupAt ? `Last backup ${esc(timeAgo(lastBackupAt))}` : "No backup yet"}</b><span>Your reading log lives only on this phone. Save a backup file ›</span></a>` : ""}
       <p class="footer-links"><a href="#/settings">Backup &amp; settings</a></p>
     </main>`;
@@ -625,6 +636,45 @@ function showFlashAtTop() {
   window.scrollTo(0, 0);
 }
 
+// ---------- Archive ----------
+
+async function archiveView() {
+  const [books, sessions] = await Promise.all([db.getBooks(), db.getSessions()]);
+  const grouped = groupByBook(sessions);
+  const list = books.filter(isArchived).sort((a, b) => b.archivedAt - a.archivedAt);
+
+  app.innerHTML = `${header("Archive", { back: "#/", sub: list.length ? plural(list.length, "item") : "Finished books, articles and videos" })}
+    <main class="wrap">
+      ${takeFlash()}
+      ${list.length ? `<div class="cards">${list.map((b) => {
+        const s = (grouped[b.id] || []).sort(byReadingOrder);
+        const cur = currentPosition(s);
+        const mins = s.reduce((n, x) => n + (x.minutes || 0), 0);
+        return `<div class="card archive-card">
+          <a href="#/book/${esc(b.id)}">
+            <span class="type-tag">${esc(typeInfo(b).label.split(" /")[0])}</span>
+            <span class="t">${esc(b.title)}</span>
+            ${b.author ? `<span class="a">${esc(b.author)}</span>` : ""}
+            <span class="m">Archived ${esc(formatDate(todayISO(new Date(b.archivedAt))))} · ${esc(progressText(b, cur))} · ${plural(s.length, "session")}${mins ? ` · ${esc(formatMinutes(mins))}` : ""}</span>
+          </a>
+          <button type="button" class="btn small" data-restore="${esc(b.id)}">Bring back to active</button>
+        </div>`;
+      }).join("")}</div>` : `<section class="empty-state">
+          <h2>Nothing archived yet</h2>
+          <p>When you finish a book, article or video, open it and tap "Move to archive". It leaves Home and the list for starting a session, but keeps its journal, notes and habit history. You can bring it back any time.</p>
+        </section>`}
+    </main>`;
+
+  app.querySelector("main").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-restore]");
+    if (!b) return;
+    const book = list.find((x) => x.id === b.dataset.restore);
+    await db.setArchived(book.id, false);
+    flash = `"${book.title}" is back in your library.`;
+    archiveView();
+  });
+}
+
 // ---------- Backup & settings ----------
 
 function timeAgo(ts) {
@@ -833,8 +883,15 @@ async function startView(bookIdFromRoute) {
     return;
   }
 
-  const sorted = booksByRecent(books, sessions);
-  const bookId = bookIdFromRoute && books.some((b) => b.id === bookIdFromRoute) ? bookIdFromRoute : sorted[0].id;
+  const pool = books.filter((b) => !isArchived(b));
+  if (!pool.length) {
+    app.innerHTML = `${header("Start a session", { back })}
+      <main class="wrap"><p>Everything in your library is in the archive. Bring an item back to start a session with it, or add something new.</p>
+        <div class="actions"><a class="btn primary" href="#/archive">Open the archive</a><a class="btn" href="#/book/new">Add to library</a></div></main>`;
+    return;
+  }
+  const sorted = booksByRecent(pool, sessions);
+  const bookId = bookIdFromRoute && pool.some((b) => b.id === bookIdFromRoute) ? bookIdFromRoute : sorted[0].id;
   const lastPageOf = (id) => currentPosition(sessions.filter((s) => s.bookId === id));
   const hasSessions = (id) => sessions.some((s) => s.bookId === id);
 
@@ -1156,11 +1213,20 @@ async function bookView(id) {
   const activeHere = active && active.bookId === book.id;
   const stop = lastStop(sessions, book);
   const t = typeInfo(book);
+  const archived = isArchived(book);
+  const finished = isFinished(book, sessions);
 
-  app.innerHTML = `${header(book.title, { back: "#/", sub: book.author ? esc(book.author) : "" })}
+  app.innerHTML = `${header(book.title, { back: archived ? "#/archive" : "#/", sub: book.author ? esc(book.author) : "" })}
     <main class="wrap">
       ${takeFlash()}
       ${activeHere ? activeBanner([book]) : ""}
+      ${archived ? `<div class="archive-note">
+          <span>In your archive since ${esc(formatDate(todayISO(new Date(book.archivedAt))))}. It won't show on Home or when starting a session.</span>
+          <button type="button" class="btn primary" id="unarchive">Bring back to active</button>
+        </div>` : finished && !activeHere ? `<div class="archive-note done">
+          <span>You finished this ${esc(t.noun)}. Move it to the archive to keep Home for what you're reading now.</span>
+          <button type="button" class="btn primary" id="archive">Move to archive</button>
+        </div>` : ""}
       <section class="progress">
         <div class="where"><b>${esc(pos(book, cur))}</b>${book.total && !isPercent(book) ? `<span>of ${esc(totalText(book))}${isTime(book) ? "" : ` ${u.many}`} · ${p}%</span>` : ""}</div>
         ${p !== null ? `<div class="bar big"><b style="width:${p}%"></b></div>` : ""}
@@ -1169,11 +1235,13 @@ async function bookView(id) {
       ${stopBoxHTML(stop, { book })}
 
       <div class="actions">
-        ${active ? "" : `<a class="btn primary" href="#/start/${esc(book.id)}">${esc(t.start)}</a>`}
+        ${active || archived ? "" : `<a class="btn primary" href="#/start/${esc(book.id)}">${esc(t.start)}</a>`}
         <a class="btn" href="#/log/${esc(book.id)}">Log a past session</a>
         ${link && !stop?.link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">${esc(t.open)}</a>` : ""}
         <a class="btn" href="#/book/${esc(book.id)}/edit">Edit details</a>
+        ${archived || finished ? "" : `<button type="button" class="btn" id="archive">Move to archive</button>`}
       </div>
+      <p class="error" id="archiveErr" role="alert"></p>
 
       <h2>Journal</h2>
       ${journal.length ? journal.map((s) => `
@@ -1191,6 +1259,21 @@ async function bookView(id) {
     </main>`;
 
   if (activeHere) startTick();
+
+  document.getElementById("archive")?.addEventListener("click", async () => {
+    if (getActive()?.bookId === book.id) {
+      document.getElementById("archiveErr").textContent = "A session with this is running. Finish or cancel it first, then archive.";
+      return;
+    }
+    await db.setArchived(book.id, true);
+    flash = `"${book.title}" moved to the archive. Find it under Archive at the bottom of Home.`;
+    go("#/");
+  });
+  document.getElementById("unarchive")?.addEventListener("click", async () => {
+    await db.setArchived(book.id, false);
+    flash = `"${book.title}" is back in your library.`;
+    bookView(book.id);
+  });
 
   // "To a topic" on notes, final thoughts and where-I-stopped quotes.
   app.querySelector("main").addEventListener("click", (e) => {
@@ -1347,9 +1430,18 @@ async function sessionForm(sessionId, bookIdFromRoute) {
   if (sessionId && !session) return go("#/");
   const editing = !!session;
 
-  const sorted = booksByRecent(books, all);
+  // Active items, plus an archived one if this session belongs to it (or we came from its page).
+  const keep = new Set([session?.bookId, bookIdFromRoute].filter(Boolean));
+  const pool = books.filter((b) => !isArchived(b) || keep.has(b.id));
+  if (!pool.length) {
+    app.innerHTML = `${header("Log a past session", { back: "#/" })}
+      <main class="wrap"><p>Everything in your library is in the archive. Bring an item back first, or add something new.</p>
+        <div class="actions"><a class="btn primary" href="#/archive">Open the archive</a><a class="btn" href="#/book/new">Add to library</a></div></main>`;
+    return;
+  }
+  const sorted = booksByRecent(pool, all);
   let bookId = session?.bookId || bookIdFromRoute || sorted[0].id;
-  if (!books.some((b) => b.id === bookId)) bookId = sorted[0].id;
+  if (!pool.some((b) => b.id === bookId)) bookId = sorted[0].id;
 
   const fromFor = (id) => currentPosition(all.filter((s) => s.bookId === id && s.id !== sessionId));
   const v = session || { date: todayISO(), startTime: "", minutes: "", from: fromFor(bookId), to: "", note: "" };

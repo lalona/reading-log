@@ -49,6 +49,7 @@ When you finish a session you can paste the last sentence you read into **Where 
 - [x] **Step 6:** documentation so a new chat, agent or developer can pick up the project and make changes safely
 - [x] **Item types:** books, articles, videos and podcasts
 - [x] **Writing:** topics, entries, sources, writing streak
+- [x] **Archive:** move finished items out of Home, bring them back any time
 - [ ] **Later:** sync between devices, daily reminders
 
 ## Install it on your phone

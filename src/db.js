@@ -1,6 +1,7 @@
 // Data layer: everything is stored on this device with IndexedDB.
 //
-// books:    { id, title, author, unit: "page" | "paragraph", total, link, createdAt, updatedAt }
+// books:    { id, type, title, author, unit, total, link, archivedAt, createdAt, updatedAt }
+//           archivedAt: when it was moved to the archive (missing or null = active)
 // sessions: { id, bookId, date: "YYYY-MM-DD", startTime: "HH:MM", minutes,
 //             from, to, note, notes, stopText, stopLink, startedAt, createdAt, updatedAt }
 // settings: { key, value }   e.g. { key: "dailyGoal", value: 20 }
@@ -86,6 +87,14 @@ export const getBook = (id) =>
 
 export const saveBook = (book) =>
   run("books", "readwrite", (tx) => req(tx.objectStore("books").put({ ...book, updatedAt: Date.now() })));
+
+// Moves an item to the archive, or brings it back (archived = false).
+export const setArchived = (id, archived) =>
+  run("books", "readwrite", async (tx) => {
+    const store = tx.objectStore("books");
+    const book = await req(store.get(id));
+    if (book) store.put({ ...book, archivedAt: archived ? Date.now() : null, updatedAt: Date.now() });
+  });
 
 // Deletes a book and every session logged for it.
 export const deleteBook = (id) =>
