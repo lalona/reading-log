@@ -8,13 +8,19 @@ and [docs/TESTING.md](docs/TESTING.md).
 ## What it is
 
 A personal reading journal and habit tracker that runs in the browser and installs on a
-phone as an app (PWA). The owner reads books, long web pages (for example the Vatican's
-*Compendio de la Doctrina Social de la Iglesia*, counted by its 583 numbered paragraphs)
-and articles, mostly on an Android phone with Chrome.
+phone as an app (PWA). The library holds four **types** of items: books, articles / web
+pages, videos and podcasts. The owner reads books, long web pages (for example the Vatican's
+*Compendio de la Doctrina Social de la Iglesia*, counted by its 583 numbered paragraphs),
+articles and watches talks, mostly on an Android phone with Chrome.
 
-The core loop: **Start reading** (pick a book, start page is prefilled) → a clock runs while
-they read, and they can add quick notes → **Finish** (ending page, final thoughts, and
-"where I stopped", the last sentence read, which becomes a link back to that spot).
+In the code and data an item is still called a "book" (`books` store, `bookId`, `bookView`,
+`#/book/:id`). Only the screens say "library" / "item". Don't rename the stored names: old
+data and backups depend on them.
+
+The core loop: **Start reading / watching / listening** (pick an item, the start position is
+prefilled) → a clock runs, and they can add quick notes → **Finish** (ending position, final
+thoughts, and for text "where I stopped", the last sentence read, which becomes a link back
+to that spot; for videos and podcasts the ending time itself becomes a link that opens at that second).
 On top of that: a journal per book, habit tracking (streak, daily goal, calendar), offline
 use, and backup files.
 
@@ -48,9 +54,9 @@ use, and backup files.
 | `styles.css` | All styles. Color tokens at the top, sections per screen |
 | `src/app.js` | Router and every screen (render functions that write `app.innerHTML`) |
 | `src/db.js` | IndexedDB: books, sessions, settings; backup export/import |
-| `src/format.js` | Escaping, dates, units (pages, paragraphs, percent), progress helpers |
+| `src/format.js` | Escaping, dates, item types (`TYPES`, `typeOf`), units (pages, paragraphs, percent, time), progress helpers |
 | `src/timer.js` | The running session in localStorage, with its in-session notes |
-| `src/resume.js` | "Where I stopped" → text-fragment links (`#:~:text=`) |
+| `src/resume.js` | "Where I stopped" → text-fragment links (`#:~:text=`); `linkAtTime` for videos and podcasts |
 | `src/habit.js` | Streaks, weeks, month grid, calendar shading (pure functions) |
 | `src/backup.js` | Backup file format: build, validate, merge (pure functions) |
 | `src/pwa.js` | Service worker registration, install prompt, persistent storage |
@@ -83,6 +89,11 @@ migration is needed, but you must:
 2. Add it to `cleanBook` / `cleanSession` in `src/backup.js`, or **backups will drop it**.
 3. Add it to the data model in `docs/ARCHITECTURE.md` and a check in `tests/backup.test.mjs`.
 
+**Adding an item type.** Add it to `TYPES` in `src/format.js` (label, noun, units, wording),
+to `TYPES` in `src/backup.js`, to `LINK_HINTS` in `src/app.js`, and check the type picker on a
+phone (it's a 2-column grid). A new unit also needs `UNITS` in both files, input handling in
+`posAttrs` / `readPos` / `posValue`, and tests.
+
 **Adding a new object store or index.** Bump `DB_VERSION` in `src/db.js` and create it in
 `onupgradeneeded` with an `if (!db.objectStoreNames.contains(...))` guard, never by
 deleting stores. Include it in `exportAll`, `importAll`, `deleteEverything` and the backup format.
@@ -99,10 +110,10 @@ See how the step-2 `reading-log:timer` key is still migrated.
 
 ## Current status
 
-All six planned steps are done (see the roadmap in [README.md](README.md) and
+All six planned steps are done, plus item types (see the roadmap in [README.md](README.md) and
 [CHANGELOG.md](CHANGELOG.md)): books and sessions, the start → reading → finish flow with
 in-session notes, continue-reading links and a percent unit for articles, habit tracking,
-install and offline, backup and restore, and these docs.
+install and offline, backup and restore, these docs, and videos and podcasts tracked by time.
 
 Ideas the owner has mentioned or that came up, not built yet:
 - Sync between devices (would need an account or a storage service; today it's backup files)

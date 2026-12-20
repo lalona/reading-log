@@ -2,6 +2,14 @@
 
 All changes are on `main` and deploy to https://lalona.github.io/reading-log/ automatically.
 
+## Item types: books, articles, videos, podcasts (2026-12-19)
+- Library items have a type, picked when adding: Book, Article / web page, Video, Podcast / audio
+- Videos and podcasts track progress by time (type `25`, `25:30` or `1:02:03`)
+- "Continue watching / listening" opens YouTube, Vimeo and media files at the second you stopped
+- Quick notes can be tagged with a time; wording matches the type (Start watching, Watching for…)
+- "Your books" is now "Your library"; cards show the type
+- Fix: a session logged by hand today without a start time now counts as the latest one
+
 ## Step 6 — Documentation (2026-12-19)
 - `AGENTS.md` (and `CLAUDE.md`, which imports it): project guide, ground rules, checklists
 - `docs/ARCHITECTURE.md`: routes, data model, storage keys, feature rules, decisions

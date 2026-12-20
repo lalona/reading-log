@@ -35,4 +35,13 @@ eq(mg.data.books.find((b) => b.id === "b1").title, "Local newer", "newer local k
 eq(mg.data.sessions[0].note, "backup", "newer backup wins");
 eq(mg.data.settings, [{ key: "dailyGoal", value: 30 }], "local goal kept");
 eq(mergeData({ books: [], sessions: [], settings: [] }, incoming).data.settings, [{ key: "dailyGoal", value: 20 }], "goal taken when none local");
+
+// Types and time units
+const typed = readBackup(makeBackup({ books: [
+  { ...book, id: "v1", type: "video", unit: "time", total: 2710, link: "https://youtu.be/a" },
+  { ...book, id: "x1", type: "comic" },
+], sessions: [{ ...sess, id: "sv", bookId: "v1", from: 0, to: 1530, notes: [{ id: "n", text: "at 12:00", page: 720, at: 5 }] }], settings: [] }));
+eq([typed.backup.books[0].type, typed.backup.books[0].unit, typed.backup.books[0].total], ["video", "time", 2710], "video type and time unit kept");
+eq("type" in typed.backup.books[1], false, "unknown type dropped (falls back to inferred)");
+eq([typed.backup.sessions[0].to, typed.backup.sessions[0].notes[0].page], [1530, 720], "time positions and note times kept");
 process.exit(fails ? 1 : 0);

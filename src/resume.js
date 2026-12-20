@@ -6,6 +6,8 @@
 //   stopText  the words you typed or pasted, or
 //   stopLink  a full link you pasted, e.g. from Chrome's "Copy link to highlight".
 
+import { formatClock } from "./format.js";
+
 const QUOTES = /^["'“”‘’«»\s]+|["'“”‘’«»\s]+$/g;
 
 // Tidy pasted text: one line, single spaces, no wrapping quotes.
@@ -48,9 +50,50 @@ export function textFromLink(url) {
   return parts.map(decode).join(" … ");
 }
 
+// A link that opens a video or audio at a time (in seconds).
+// YouTube: ?t=1500s (embeds: ?start=1500). Vimeo: #t=1500s. Video or audio files: #t=1500.
+// Other sites: the link as it is (people jump to the time themselves).
+export function linkAtTime(url, seconds) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const host = u.hostname.replace(/^(www|m|music)\./, "");
+  if (/^(youtube\.com|youtube-nocookie\.com|youtu\.be)$/.test(host)) {
+    const embed = u.pathname.startsWith("/embed/");
+    u.searchParams.delete(embed ? "t" : "start");
+    u.searchParams.set(embed ? "start" : "t", embed ? String(s) : `${s}s`);
+    return u.toString();
+  }
+  if (/^(vimeo\.com|player\.vimeo\.com)$/.test(host)) {
+    u.hash = `t=${s}s`;
+    return u.toString();
+  }
+  if (/\.(mp4|webm|ogv|mov|m4v|mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(u.pathname)) {
+    u.hash = `t=${s}`;
+    return u.toString();
+  }
+  return u.toString();
+}
+
+// True when linkAtTime can make the link start at the time.
+export const opensAtTime = (url) => {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^(www|m|music)\./, "");
+    return /^(youtube\.com|youtube-nocookie\.com|youtu\.be|vimeo\.com|player\.vimeo\.com)$/.test(host) ||
+      /\.(mp4|webm|ogv|mov|m4v|mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(u.pathname);
+  } catch { return false; }
+};
+
 // What to show for where a session stopped, and the link to go back there (if any).
+// Videos and podcasts stop at the session's ending time; other items at "Where I stopped".
 export function stopOf(session, book) {
   if (!session) return null;
+  if (book?.unit === "time") {
+    const link = book.link ? linkAtTime(book.link, session.to) : null;
+    return { text: formatClock(session.to), link, time: true, exact: Boolean(link && opensAtTime(book.link)) };
+  }
   if (session.stopLink) {
     return { text: textFromLink(session.stopLink), link: session.stopLink };
   }

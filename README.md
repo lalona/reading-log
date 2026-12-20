@@ -1,6 +1,6 @@
 # Reading Log
 
-A simple reading journal and habit tracker that runs in the browser and installs on your phone like an app.
+A simple reading journal and habit tracker that runs in the browser and installs on your phone like an app. Track books, articles, videos and podcasts.
 
 You log each reading session: which book, from page → to page, when you read and for how long, and a note on what you thought. The app turns those sessions into a journal for each book and a picture of your reading habit.
 
@@ -10,7 +10,7 @@ Live site (once GitHub Pages is on): https://lalona.github.io/reading-log/
 
 | Item | Fields |
 |---|---|
-| Book | title, author, counted by pages, paragraphs or percent (for articles), total, link (optional) |
+| Library item | type (book, article, video, podcast), title, author, counted by pages, paragraphs, percent or time, total or length, link (optional) |
 | Session | book, date, start time, minutes read, from, to, notes along the way, final note, where I stopped |
 
 Current page, pages read, streak and weekly minutes are calculated from the sessions. "From page" fills in automatically from where your last session ended.

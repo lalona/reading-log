@@ -25,7 +25,8 @@ const time = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
 const LINK = /^https?:\/\/\S+$/i;
-const UNITS = ["page", "paragraph", "percent"];
+const UNITS = ["page", "paragraph", "percent", "time"];
+const TYPES = ["book", "article", "video", "podcast"];
 
 function cleanBook(b) {
   if (!isObj(b) || !str(b.id) || !str(b.title).trim()) return null;
@@ -33,6 +34,7 @@ function cleanBook(b) {
     id: str(b.id, 200),
     title: str(b.title, 500).trim(),
     author: str(b.author, 500),
+    ...(TYPES.includes(b.type) ? { type: b.type } : {}),
     unit: UNITS.includes(b.unit) ? b.unit : "page",
     total: b.unit === "percent" ? 100 : int(b.total) || null,
     link: LINK.test(str(b.link)) ? str(b.link, 4000) : "",

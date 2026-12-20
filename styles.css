@@ -311,3 +311,20 @@ textarea { resize: vertical; min-height: 120px; }
   border: 1px solid var(--line); border-left: 4px solid var(--accent); color: var(--ink); text-decoration: none;
 }
 .backup-due span { font-size: 15px; color: var(--accent); font-weight: 600; }
+
+/* Item types */
+.types { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.types legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+.type-opt { position: relative; display: block; }
+.type-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.type-opt span {
+  display: flex; align-items: center; justify-content: center; text-align: center; min-height: 48px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 600; line-height: 1.2;
+}
+.type-opt input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+.type-opt input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 2px; }
+.type-tag {
+  display: inline-block; margin-bottom: 4px; padding: 1px 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; color: var(--accent); border: 1px solid var(--line); background: var(--bg);
+}
+.stop .clock-at { font: 700 30px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }

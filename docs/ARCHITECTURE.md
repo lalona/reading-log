@@ -35,9 +35,9 @@ index.html ──loads──▶ src/app.js (router + screens)
 | `#/finish` | `finishView()` | Ending page, minutes, notes, final thoughts, where I stopped |
 | `#/habit` | `habitView()` | Streak, today vs goal, week bars, calendar, goal form, totals |
 | `#/settings` | `settingsView()` | Backup download/share, restore preview, delete all |
-| `#/book/new` | `bookForm()` | Add a book |
+| `#/book/new` | `bookForm()` | Add to library: type, title, unit, total/length, link |
 | `#/book/:id` | `bookView()` | Progress, where you stopped, actions, journal |
-| `#/book/:id/edit` | `bookForm(id)` | Edit or delete a book |
+| `#/book/:id/edit` | `bookForm(id)` | Edit details or delete an item |
 | `#/log[/:bookId]` | `sessionForm(null, id)` | Log a past session by hand |
 | `#/session/:id` | `sessionForm(id)` | Edit or delete a saved session |
 
@@ -50,15 +50,16 @@ Unknown hashes show home. The manifest's shortcuts open `#/start` and `#/habit`.
 Object stores are schemaless: records can gain fields without a migration, but every reader
 must treat newer fields as optional.
 
-**`books`** (key `id`)
+**`books`** (key `id`). Every library item is stored here, whatever its type.
 
 | Field | Type | Notes |
 |---|---|---|
 | `id` | string | `crypto.randomUUID()` |
+| `type` | `"book"` \| `"article"` \| `"video"` \| `"podcast"`, optional | missing on items made before types; `typeOf()` infers it from `unit` (percent → article, time → video, else book) |
 | `title` | string | required |
-| `author` | string | may be empty |
-| `unit` | `"page"` \| `"paragraph"` \| `"percent"` | how progress is counted |
-| `total` | number or null | optional; always `100` for `percent` |
+| `author` | string | may be empty (shown as "Channel or creator" for videos, "Show" for podcasts) |
+| `unit` | `"page"` \| `"paragraph"` \| `"percent"` \| `"time"` | how progress is counted; `time` positions are **whole seconds** |
+| `total` | number or null | optional; always `100` for `percent`; the length in seconds for `time` |
 | `link` | string | `http(s)` URL or empty (physical books) |
 | `createdAt`, `updatedAt` | ms timestamps | `saveBook()` sets `updatedAt` |
 
@@ -70,9 +71,9 @@ must treat newer fields as optional.
 | `date` | `"YYYY-MM-DD"` | **local** date, never UTC |
 | `startTime` | `"HH:MM"` or `""` | local time |
 | `minutes` | number or null | null if not logged |
-| `from`, `to` | whole numbers | `to >= from`; position in the book's unit |
+| `from`, `to` | whole numbers | `to >= from`; position in the item's unit (seconds for `time`) |
 | `note` | string | "What did you think?" / "Final thoughts" |
-| `notes` | array of `{ id, text, page, at }` | quick notes taken while reading; `page` may be null; `at` is a ms timestamp. Missing on sessions saved before that feature |
+| `notes` | array of `{ id, text, page, at }` | quick notes taken during the session; `page` is a position in the item's unit (seconds for videos) or null; `at` is a ms timestamp. Missing on sessions saved before that feature |
 | `stopText` | string | "Where I stopped" as text |
 | `stopLink` | string | or a pasted `http(s)` link (e.g. Chrome's "Copy link to highlight") |
 | `startedAt` | ms timestamp, optional | exact start, only for sessions timed in the app |
@@ -103,13 +104,30 @@ the session was finished or canceled in another tab (the `startedAt` no longer m
 
 ## Rules behind each feature
 
+### Item types and units
+
+| Type | Units offered (first is the default) | Wording | Continue |
+|---|---|---|---|
+| book | page, paragraph | Start reading · read | sentence link if it has a link |
+| article | percent, page, paragraph | Start reading · read | sentence link |
+| video | time | Start watching · watched | link at the second |
+| podcast | time | Start listening · listened | link at the second where possible |
+
+- Time is typed as `25` (minutes), `25:30` or `1:02:03`; `.`, `,` and spaces also work as
+  separators because phone number keypads often lack `:` (`parseClock`). Shown as `25:30`
+  (`formatClock`). Fields use `inputmode="decimal"`.
+- `linkAtTime(url, seconds)`: YouTube `?t=1530s` (embeds `?start=`), Vimeo `#t=1530s`,
+  video/audio files `#t=1530`; other sites unchanged, and the screen says which time to jump to.
+- Changing the unit of an item that has sessions asks first: logged numbers are not converted.
+
 ### Progress
 
-- The **current position** of a book is the `to` of its latest session in reading order:
-  by `date`, then `startTime`, then `createdAt` (`currentPosition` / `byReadingOrder` in
-  `format.js`). It's derived, never stored, so editing or deleting sessions keeps it right.
-- Positions are shown with `pos(book, n)`: `p. 12`, `§12` or `12%`. Field labels use
-  `unitOf(book).label` ("page", "paragraph", "position (%)").
+- The **current position** of an item is the `to` of its latest session in reading order:
+  by `date`, then `startTime` (or, if empty, the time the session was logged), then
+  `createdAt` (`currentPosition` / `byReadingOrder` in `format.js`). It's derived, never
+  stored, so editing or deleting sessions keeps it right.
+- Positions are shown with `pos(book, n)`: `p. 12`, `§12`, `12%` or `25:30`. Field labels use
+  `unitOf(book).label` ("page", "paragraph", "position (%)", "time").
 - A book is finished when its current position reaches `total`.
 
 ### Session lifecycle
@@ -197,3 +215,5 @@ File (`reading-log-backup-YYYY-MM-DD.json`):
 | Text fragments for "where I stopped" | Works on any public page without extensions; degrades gracefully |
 | Percent unit with total 100 | Articles have no page numbers; keeps habit and progress math the same |
 | Hash routes | Static hosting can't rewrite paths; deep links work offline |
+| Items stay in the `books` store | Renaming stored names would break old data and backups; only the UI says "library" |
+| Time stored as seconds | Same whole-number math as pages: progress, deltas, validation, backups |

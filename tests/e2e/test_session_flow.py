@@ -14,22 +14,22 @@ async def main(s: Suite):
             active = lambda: pg.evaluate("JSON.parse(localStorage.getItem('reading-log:active'))")
 
             await pg.goto(U); await pg.wait_for_selector("text=Start with a book")
-            await pg.click("text=Add a book")
+            await pg.click("a:has-text('Add to library')")
             await pg.fill("input[name=title]", "Compendio"); await pg.select_option("select[name=unit]", "paragraph"); await pg.fill("input[name=total]", "583")
-            await pg.click("text=Add book"); await pg.wait_for_selector("text=Journal")
+            await pg.click("button:has-text('Add to library')"); await pg.wait_for_selector("text=Journal")
 
             # Start screen
-            await pg.click("a:has-text('Start reading')"); await pg.wait_for_selector("text=Start session")
+            await pg.click("a:has-text('Start reading')"); await pg.wait_for_selector("#go")
             s.check(await pg.input_value("input[name=start]") == "0", "unread book starts at 0")
-            await pg.fill("input[name=start]", "-3"); await pg.click("text=Start session")
+            await pg.fill("input[name=start]", "-3"); await pg.click("#go")
             s.check("whole number" in await T("#err"), "negative start rejected")
-            await pg.fill("input[name=start]", "600"); await pg.click("text=Start session")
+            await pg.fill("input[name=start]", "600"); await pg.click("#go")
             s.check("583 paragraphs" in await T("#err"), "start past total rejected")
             await pg.click("a.btn:has-text('Cancel')"); await pg.wait_for_selector("text=Journal")
             s.check(await active() is None, "cancel on start screen saves nothing")
 
             # Reading screen + notes
-            await pg.click("a:has-text('Start reading')"); await pg.click("text=Start session"); await pg.wait_for_selector(".clock")
+            await pg.click("a:has-text('Start reading')"); await pg.click("#go"); await pg.wait_for_selector(".clock")
             await pg.goto(U + "#/start"); await pg.wait_for_selector("text=A session is already running")
             s.check(True, "second session blocked while one runs")
             await pg.click("text=Go to that session"); await pg.wait_for_selector("#qn")
@@ -65,9 +65,9 @@ async def main(s: Suite):
             s.check(await pg.locator(".entry .notes li").count() == 2, "notes shown in journal")
 
             # Next start continues from last page; discard from finish
-            await pg.click("a:has-text('Start reading')"); await pg.wait_for_selector("text=Start session")
+            await pg.click("a:has-text('Start reading')"); await pg.wait_for_selector("#go")
             s.check(await pg.input_value("input[name=start]") == "19", "next session starts where you left off")
-            await pg.click("text=Start session"); await pg.click("text=Finish session"); await pg.fill("input[name=end]", "30")
+            await pg.click("#go"); await pg.click("text=Finish session"); await pg.fill("input[name=end]", "30")
             await pg.click("text=Discard session"); await pg.wait_for_selector(".flash")
             s.check(await pg.locator(".entry").count() == 1, "discard saves nothing")
 
@@ -77,14 +77,14 @@ async def main(s: Suite):
             s.check(await pg.locator(".entry .notes li").count() == 1, "note deleted from past session")
 
             # Session for a deleted book is discarded
-            await pg.click("a:has-text('Start reading')"); await pg.click("text=Start session"); await pg.wait_for_selector(".clock")
+            await pg.click("a:has-text('Start reading')"); await pg.click("#go"); await pg.wait_for_selector(".clock")
             await pg.goto(U + "#/book/new"); await pg.wait_for_selector("input[name=title]")
             bid = await pg.evaluate("JSON.parse(localStorage.getItem('reading-log:active')).bookId")
             await pg.goto(U + f"#/book/{bid}/edit"); await pg.click("text=Delete book"); await pg.wait_for_selector(".flash")
             s.check(await active() is None, "deleting the book clears its running session")
 
             # Old timer format from step 2 still loads
-            await pg.click("text=Add a book"); await pg.fill("input[name=title]", "Physical"); await pg.click("text=Add book"); await pg.wait_for_selector("text=Journal")
+            await pg.click("a:has-text('Add to library')"); await pg.fill("input[name=title]", "Physical"); await pg.click("button:has-text('Add to library')"); await pg.wait_for_selector("text=Journal")
             bid = (await pg.evaluate("location.hash")).split("/")[-1]
             await pg.evaluate(f"localStorage.setItem('reading-log:timer', JSON.stringify({{startedAt: Date.now()-5*60000, bookId:'{bid}'}}))")
             await pg.goto(U + "#/finish"); await pg.wait_for_selector("input[name=end]")
